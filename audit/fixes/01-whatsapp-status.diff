@@ -1,0 +1,261 @@
+--- /dev/null
++++ b/alembic/versions/0003_whatsapp_verification.py
+@@ -0,0 +1,22 @@
++"""Persist WhatsApp phone verification results."""
++
++from alembic import op
++import sqlalchemy as sa
++
++revision = "0003"
++down_revision = "0002"
++branch_labels = None
++depends_on = None
++
++
++def upgrade():
++    op.create_table(
++        "whatsapp_verification",
++        sa.Column("fingerprint", sa.String(64), primary_key=True),
++        sa.Column("checked_at", sa.DateTime(), nullable=False),
++        sa.Column("verified_at", sa.DateTime(), nullable=True),
++    )
++
++
++def downgrade():
++    op.drop_table("whatsapp_verification")
+--- a/app/db.py
++++ b/app/db.py
+@@ -174,3 +174,11 @@
+     attempts: Mapped[int] = mapped_column(default=0)
+     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+     last_error: Mapped[str | None] = mapped_column(String(255))
++
++
++class WhatsAppVerification(Base):
++    __tablename__ = "whatsapp_verification"
++
++    fingerprint: Mapped[str] = mapped_column(String(64), primary_key=True)
++    checked_at: Mapped[datetime] = mapped_column(UTCDateTime())
++    verified_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+--- a/app/integration_routes.py
++++ b/app/integration_routes.py
+@@ -44,21 +44,32 @@
+     config = setup.google.config if setup.google else None
+     delivery = setup.whatsapp.config if setup.whatsapp else None
+     counts = {}
++    verification = {"status": "unconfigured", "verified_at": None}
+     active_window = False
+     if setup.whatsapp:
+         with setup.whatsapp.sessions() as db:
+             counts = dict(db.execute(select(WhatsAppJob.status, func.count()).group_by(WhatsAppJob.status)).all())
+             active_window = setup.whatsapp.window_open(db)
++            verification = setup.whatsapp.verification_status(db)
+     return {
+         "preview": setup.preview,
+         "google": {"enabled": bool(config), "error": setup.google_error,
+                    "origin": config.origin if config else None,
+                    "accounts": setup.google.accounts() if setup.google else []},
+-        "whatsapp": {"enabled": bool(delivery), "error": setup.whatsapp_error,
++        "whatsapp": {**verification, "configured": bool(delivery),
++                     "enabled": verification["status"] == "connected", "error": setup.whatsapp_error,
+                      "template": bool(delivery and delivery.template), "window_open": active_window,
+                      "pending": counts.get("pending", 0), "waiting": counts.get("waiting", 0),
+                      "failed": counts.get("failed", 0)},
+     }
++
++
++@owner.post("/whatsapp/verify")
++def verify_whatsapp_connection(request: Request):
++    setup = services(request)
++    if setup.whatsapp is None:
++        raise HTTPException(503, setup.whatsapp_error or "Configure WhatsApp on your LifeOS server first.")
++    return setup.whatsapp.verify_connection()
+ 
+ 
+ @owner.post("/google/authorize")
+--- a/app/whatsapp.py
++++ b/app/whatsapp.py
+@@ -10,12 +10,13 @@
+ import httpx
+ from sqlalchemy import func, select, update
+ 
+-from .db import Attempt, Audit, Milestone, Programme, Settings, Task, WhatsAppJob, now
++from .db import Attempt, Audit, Milestone, Programme, Settings, Task, WhatsAppJob, WhatsAppVerification, now
+ from .google_api import GoogleError, clean_text, whatsapp_mail_text
+ from .google_service import digest
+ from .seed import insert_missing
+ 
+ WINDOW = timedelta(hours=24)
++VERIFICATION_AGE = timedelta(hours=24)
+ AUTHENTICATED_MESSAGE_MAX_AGE = WINDOW
+ MAX_ATTEMPTS = 6
+ 
+@@ -71,6 +72,44 @@
+         self.sessions = sessions
+         self.client = client
+         self.google = google
++
++    @property
++    def verification_key(self):
++        return digest(f"{self.config.version}:{self.config.phone_id}:{self.config.access_token}")
++
++    def verification_status(self, db):
++        result = db.get(WhatsAppVerification, self.verification_key)
++        status = "unverified"
++        if result:
++            if result.verified_at is None:
++                status = "failed"
++            elif result.verified_at + VERIFICATION_AGE <= now():
++                status = "expired"
++            else:
++                status = "connected"
++        return {"status": status, "verified_at": result.verified_at if result else None}
++
++    def verify_connection(self):
++        checked = now()
++        verified = False
++        try:
++            response = self.client.get(
++                f"https://graph.facebook.com/{self.config.version}/{self.config.phone_id}",
++                params={"fields": "id"},
++                headers={"Authorization": f"Bearer {self.config.access_token}"},
++            )
++            verified = response.is_success and response.json().get("id") == self.config.phone_id
++        except (httpx.RequestError, ValueError, AttributeError):
++            pass
++        values = {"fingerprint": self.verification_key, "checked_at": checked,
++                  "verified_at": checked if verified else None}
++        with self.sessions.begin() as db:
++            insert_missing(db, WhatsAppVerification, [values])
++            db.execute(update(WhatsAppVerification).where(
++                WhatsAppVerification.fingerprint == values["fingerprint"],
++                WhatsAppVerification.checked_at < checked,
++            ).values(checked_at=checked, verified_at=values["verified_at"]))
++            return self.verification_status(db)
+ 
+     def accept(self, payload):
+         if payload.get("object") != "whatsapp_business_account":
+--- a/audit/tests/provider_mock.py
++++ b/audit/tests/provider_mock.py
+@@ -18,6 +18,7 @@
+         self.history_checkpoint = BASE_HISTORY
+         self.missing_scopes = False
+         self.meta_status = 200
++        self.meta_phone = "456789"
+         self.drive_delta = False
+         self.calendar_title = "Research review"
+         self.fail_calendars = set()
+@@ -40,6 +41,10 @@
+         if host == "oauth2.googleapis.com" and path == "/revoke":
+             return httpx.Response(200, json={})
+         if host == "graph.facebook.com":
++            if request.method == "GET":
++                assert request.url.params["fields"] == "id"
++                assert request.headers["Authorization"].startswith("Bearer ")
++                return httpx.Response(200, json={"id": self.meta_phone})
+             import json
+ 
+             self.sent.append(json.loads(request.content))
+--- /dev/null
++++ b/audit/tests/run_fix_suite.sh
+@@ -0,0 +1,10 @@
++#!/bin/bash
++# All provider traffic is mocked and databases are disposable.
++set -euo pipefail
++cd "$(dirname "$0")/../.."
++test_python=${LIFEOS_AUDIT_PYTHON:-/workspace/work/lifeos-venv/bin/python}
++scratch=$(mktemp -d)
++env -i PATH=/usr/bin:/bin PYTHONDONTWRITEBYTECODE=1 LIFEOS_INTEGRATION_WORKERS=0 "$test_python" -m pytest -q -p no:cacheprovider --tb=short --basetemp "$scratch/pytest" tests audit/tests
++for file in static/*.js; do node --check "$file"; done
++env -i PATH=/usr/bin:/bin HOME="$HOME" PYTHONDONTWRITEBYTECODE=1 "$test_python" audit/tests/browser_flows.py
++env -i PATH="$PATH" LIFEOS_AUDIT_PYTHON="$test_python" bash audit/tests/postgres_smoke.sh
+--- a/audit/tests/test_contracts_and_recovery.py
++++ b/audit/tests/test_contracts_and_recovery.py
+@@ -383,12 +383,12 @@
+                        for row in exported["audit_events"])
+ 
+ 
+-@pytest.mark.xfail(strict=True, reason="Status reports configuration presence without a provider-readiness result.")
+ def test_known_gap_whatsapp_readiness_is_not_implied_by_configuration(lab):
+     client, _, providers, _ = lab
+     status = client.get("/v1/connections").json()["whatsapp"]
+     assert providers.calls == []
+-    assert status.get("verified") is False or status["enabled"] is False
++    assert status["status"] == "unverified"
++    assert status["verified_at"] is None
+ 
+ 
+ @pytest.mark.xfail(strict=True, reason="The sync API returns queued although the account requires reconnection.")
+@@ -447,3 +447,28 @@
+         assert job.kind == "alert" and job.command is None
+         assert "Synthetic mail excerpt" in job.message
+         assert session.scalar(select(func.count()).select_from(db.Task)) == 0
++
++
++def test_whatsapp_verification_transitions(lab):
++    client, services, provider, sessions = lab
++    def status():
++        return client.get("/v1/connections").json()["whatsapp"]
++
++    assert status()["status"] == "unverified"
++    provider.meta_phone = "987"
++    assert client.post("/v1/whatsapp/verify", headers=REQUEST).json()["status"] == "failed"
++    assert not status()["enabled"]
++    provider.meta_phone = PHONE
++    result = client.post("/v1/whatsapp/verify", headers=REQUEST).json()
++    assert result["status"] == "connected" and result["verified_at"]
++    assert status()["enabled"]
++    original = services.whatsapp.config
++    services.whatsapp.config = replace(original, access_token="different-test-setting")
++    assert status()["status"] == "unverified"
++    services.whatsapp.config = original
++    with sessions.begin() as session:
++        session.get(db.WhatsAppVerification, services.whatsapp.verification_key).verified_at = db.now() - timedelta(hours=25)
++    assert status()["status"] == "expired"
++    assert not status()["enabled"]
++    assert [call[0] for call in provider.calls] == ["GET", "GET"]
++    assert provider.sent == []
+--- a/static/connections.js
++++ b/static/connections.js
+@@ -96,9 +96,16 @@
+       google.error || (google.enabled ? "Connect up to three accounts. You’ll choose permissions on Google."
+         : "Add the Google OAuth settings and integration key to your LifeOS server to connect accounts."),
+       google.enabled ? action("Connect Google", "plus", "connect", "", "primary") : "", "plug-2");
+-    const whatsAppDetail = whatsapp.enabled
++    const statusLabels = {
++      unconfigured: "Business Cloud API setup required",
++      unverified: "Phone number unverified",
++      connected: "Business Cloud API connected",
++      failed: "Phone number verification failed",
++      expired: "Phone number verification expired",
++    };
++    const whatsAppDetail = whatsapp.configured
+       ? `<p>${whatsapp.window_open ? "Your WhatsApp conversation window is open."
+-          : whatsapp.template ? "An approved outbound template is configured." : "Send LifeOS a message to open a reply window. Proactive alerts outside that window require an approved template."}</p>
++          : whatsapp.template ? "An outbound template is configured." : "Send LifeOS a message to open a reply window. Proactive alerts outside that window require an approved template."}</p>
+          <p>${whatsapp.pending} queued · ${whatsapp.waiting} waiting for a conversation · ${whatsapp.failed} failed</p>`
+       : `<p>${esc(whatsapp.error || "Add your WhatsApp Business Cloud API settings to the LifeOS server. LifeOS accepts commands from your configured owner number.")}</p>`;
+     return `
+@@ -109,7 +116,8 @@
+       </div>
+       ${panel("Google accounts", `${google.accounts.length} of 3 connected · Read-only access`,
+         action("Refresh", "refresh-cw", "refresh", "", "ghost small"), googleDetail)}
+-      ${panel("WhatsApp", whatsapp.enabled ? "Business Cloud API connected" : "Business Cloud API setup required", "", `
++      ${panel("WhatsApp", statusLabels[whatsapp.status] || statusLabels.unconfigured,
++        whatsapp.configured ? action("Verify phone number", "refresh-cw", "verify-whatsapp", "", "ghost small") : "", `
+         <div class="settings-body whatsapp-setup">${whatsAppDetail}
+         <div class="connection-commands" aria-label="Supported WhatsApp commands">
+           ${["Summary", "Important mail", "Find mail <query>", "Calendar", "Find files <name>", "Add task <title>", "Completed DevOps Day 13"].map((command) => `<code>${esc(command)}</code>`).join("")}
+@@ -286,6 +294,12 @@
+         const result = await api("/v1/google/authorize", "POST", { account_id: value || null });
+         location.assign(result.url);
+       }
++      if (kind === "verify-whatsapp") {
++        target.disabled = true;
++        const result = await api("/v1/whatsapp/verify", "POST");
++        notify(result.status === "connected" ? "WhatsApp phone number verified." : "WhatsApp verification failed.", result.status !== "connected");
++        await refreshSetup();
++      }
+       if (kind === "sync") {
+         await api(`/v1/google/accounts/${encodeURIComponent(value)}/sync`, "POST");
+         notify("Google sync queued.");

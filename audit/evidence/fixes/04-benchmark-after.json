@@ -1,0 +1,131 @@
+{
+  "method": {
+    "database": "fresh SQLite per scenario with loopback Uvicorn, no TLS",
+    "load": "concurrency 1 and 8, prewarmed three successful requests per measurement",
+    "isolation": "no worker or provider enabled, dummy data, single run",
+    "cpu_rss": "Linux process /proc, RSS sampled every 25 ms; CPU expressed as fraction of one core",
+    "token_requests": 0,
+    "paid_provider_calls": 0
+  },
+  "scenarios": [
+    {
+      "dataset": "demo seed",
+      "startup": {
+        "migration_ms": 51.27,
+        "population_ms": 0.0,
+        "records_per_table": 0,
+        "spawn_to_ready_ms": 628.07,
+        "reported_to_ready_ms": 85.51
+      },
+      "measurements": [
+        {
+          "route": "/health",
+          "requests": 64,
+          "concurrency": 8,
+          "statuses": {
+            "200": 64
+          },
+          "errors": [],
+          "wall_s": 0.356,
+          "p50_ms": 44.3,
+          "p95_ms": 48.2,
+          "max_ms": 48.5,
+          "successful_requests_per_s": 179.7,
+          "median_http_body_bytes": 33,
+          "server_rss_before_mib": 81.5,
+          "server_rss_peak_sampled_mib": 82.7,
+          "server_cpu_s": 0.07,
+          "server_cpu_percent_one_core": 19.6
+        },
+        {
+          "route": "/v1/dashboard",
+          "requests": 16,
+          "concurrency": 1,
+          "statuses": {
+            "200": 16
+          },
+          "errors": [],
+          "wall_s": 0.771,
+          "p50_ms": 48.0,
+          "p95_ms": 48.0,
+          "max_ms": 52.0,
+          "successful_requests_per_s": 20.7,
+          "median_http_body_bytes": 1738,
+          "server_rss_before_mib": 83.7,
+          "server_rss_peak_sampled_mib": 83.7,
+          "server_cpu_s": 0.07,
+          "server_cpu_percent_one_core": 9.1
+        },
+        {
+          "route": "/v1/dashboard",
+          "requests": 40,
+          "concurrency": 8,
+          "statuses": {
+            "200": 40
+          },
+          "errors": [],
+          "wall_s": 0.292,
+          "p50_ms": 56.1,
+          "p95_ms": 68.8,
+          "max_ms": 75.3,
+          "successful_requests_per_s": 136.9,
+          "median_http_body_bytes": 1738,
+          "server_rss_before_mib": 83.7,
+          "server_rss_peak_sampled_mib": 86.1,
+          "server_cpu_s": 0.17,
+          "server_cpu_percent_one_core": 58.2
+        }
+      ]
+    },
+    {
+      "dataset": "1200 tasks, 1200 attempts, 1200 research activity rows",
+      "startup": {
+        "migration_ms": 50.2,
+        "population_ms": 92.35,
+        "records_per_table": 1200,
+        "spawn_to_ready_ms": 759.08,
+        "reported_to_ready_ms": 41.56
+      },
+      "measurements": [
+        {
+          "route": "/v1/dashboard",
+          "requests": 16,
+          "concurrency": 1,
+          "statuses": {
+            "200": 16
+          },
+          "errors": [],
+          "wall_s": 0.776,
+          "p50_ms": 48.0,
+          "p95_ms": 52.0,
+          "max_ms": 52.0,
+          "successful_requests_per_s": 20.6,
+          "median_http_body_bytes": 941,
+          "server_rss_before_mib": 83.9,
+          "server_rss_peak_sampled_mib": 83.9,
+          "server_cpu_s": 0.08,
+          "server_cpu_percent_one_core": 10.3
+        },
+        {
+          "route": "/v1/dashboard",
+          "requests": 40,
+          "concurrency": 8,
+          "statuses": {
+            "200": 40
+          },
+          "errors": [],
+          "wall_s": 0.312,
+          "p50_ms": 63.4,
+          "p95_ms": 71.7,
+          "max_ms": 75.4,
+          "successful_requests_per_s": 128.2,
+          "median_http_body_bytes": 941,
+          "server_rss_before_mib": 83.9,
+          "server_rss_peak_sampled_mib": 91.6,
+          "server_cpu_s": 0.22,
+          "server_cpu_percent_one_core": 70.5
+        }
+      ]
+    }
+  ]
+}

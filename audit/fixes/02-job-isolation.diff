@@ -1,0 +1,388 @@
+--- a/app/google_service.py
++++ b/app/google_service.py
+@@ -277,8 +277,9 @@
+     def request_sync(self, account_id):
+         with self.sessions.begin() as db:
+             account = self._account(db, account_id, lock=True)
+-            if not account.reconnect:
+-                account.next_poll = now()
++            if account.reconnect:
++                raise GoogleError(409, "Reconnect this Google account before requesting a sync.")
++            account.next_poll = now()
+ 
+     def due_accounts(self):
+         with self.sessions() as db:
+--- a/app/integration_routes.py
++++ b/app/integration_routes.py
+@@ -60,7 +60,8 @@
+                      "enabled": verification["status"] == "connected", "error": setup.whatsapp_error,
+                      "template": bool(delivery and delivery.template), "window_open": active_window,
+                      "pending": counts.get("pending", 0), "waiting": counts.get("waiting", 0),
+-                     "failed": counts.get("failed", 0)},
++                     "failed": counts.get("failed", 0) + counts.get("dead_letter", 0),
++                     "dead_letter": counts.get("dead_letter", 0)},
+     }
+ 
+ 
+--- a/app/integrations.py
++++ b/app/integrations.py
+@@ -44,9 +44,20 @@
+                     pass
+ 
+     def deliver_whatsapp(self):
+-        if self.whatsapp:
+-            for job_id in self.whatsapp.due():
++        if not self.whatsapp:
++            return
++        jobs = self.whatsapp.due()
++        if not jobs:
++            return
++
++        def deliver(job_id):
++            try:
+                 self.whatsapp.deliver(job_id)
++            except Exception as error:
++                log.warning("WhatsApp job stopped after %s", type(error).__name__)
++
++        with ThreadPoolExecutor(max_workers=min(4, len(jobs))) as workers:
++            list(workers.map(deliver, jobs))
+ 
+     async def work(self, operation, stop, seconds):
+         while not stop.is_set():
+--- a/app/whatsapp.py
++++ b/app/whatsapp.py
+@@ -8,7 +8,8 @@
+ from zoneinfo import ZoneInfo
+ 
+ import httpx
+-from sqlalchemy import func, select, update
++from sqlalchemy import func, or_, select, update
++from sqlalchemy.orm import aliased
+ 
+ from .db import Attempt, Audit, Milestone, Programme, Settings, Task, WhatsAppJob, WhatsAppVerification, now
+ from .google_api import GoogleError, clean_text, whatsapp_mail_text
+@@ -19,6 +20,7 @@
+ VERIFICATION_AGE = timedelta(hours=24)
+ AUTHENTICATED_MESSAGE_MAX_AGE = WINDOW
+ MAX_ATTEMPTS = 6
++SEND_LEASE = timedelta(minutes=2)
+ 
+ 
+ @dataclass(frozen=True)
+@@ -160,12 +162,15 @@
+                 f"https://graph.facebook.com/{self.config.version}/{self.config.phone_id}/messages",
+                 json=payload, headers={"Authorization": f"Bearer {self.config.access_token}"},
+             )
++        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as error:
++            raise DeliveryError("Could not open a WhatsApp connection.", True) from error
+         except httpx.RequestError as error:
+-            raise DeliveryError("WhatsApp was unreachable.", True) from error
++            raise DeliveryError("WhatsApp submission outcome is unknown.", False) from error
+         if not result.is_success:
+             raise DeliveryError(
+-                f"WhatsApp rejected the message (HTTP {result.status_code}).",
+-                result.status_code == 429 or result.status_code >= 500,
++                "WhatsApp submission outcome is unknown." if result.status_code >= 500
++                else f"WhatsApp rejected the message (HTTP {result.status_code}).",
++                result.status_code == 429,
+             )
+         try:
+             confirmed = result.json().get("messages", [{}])[0].get("id")
+@@ -174,59 +179,105 @@
+         if not confirmed:
+             raise DeliveryError("WhatsApp did not confirm that it accepted the message.", False)
+ 
++    @staticmethod
++    def ready(at):
++        # Owner commands share one ordered stream. Alerts have no dependency on it.
++        earlier = aliased(WhatsAppJob)
++        has_predecessor = select(earlier.id).where(
++            earlier.kind == "command", earlier.status.in_(("pending", "sending")),
++            or_(earlier.created_at < WhatsAppJob.created_at,
++                (earlier.created_at == WhatsAppJob.created_at) & (earlier.id < WhatsAppJob.id)),
++        ).correlate(WhatsAppJob).exists()
++        return (WhatsAppJob.status == "pending", WhatsAppJob.next_attempt <= at,
++                or_(WhatsAppJob.kind != "command", ~has_predecessor))
++
+     def due(self):
+-        with self.sessions() as db:
+-            return db.scalars(select(WhatsAppJob.id).where(
+-                WhatsAppJob.status == "pending", WhatsAppJob.next_attempt <= now(),
+-            ).order_by((WhatsAppJob.kind != "command"), WhatsAppJob.created_at).limit(12)).all()
++        at = now()
++        with self.sessions.begin() as db:
++            db.execute(update(WhatsAppJob).where(
++                WhatsAppJob.status == "sending", WhatsAppJob.next_attempt <= at,
++            ).values(status="dead_letter", last_error="Worker interrupted. Submission outcome is unknown."))
++            return db.scalars(select(WhatsAppJob.id).where(*self.ready(at))
++                              .order_by(WhatsAppJob.kind != "command", WhatsAppJob.created_at, WhatsAppJob.id)
++                              .limit(12)).all()
+ 
+     def window_open(self, db):
+         stamp = db.scalar(select(func.max(WhatsAppJob.received_at)))
+         return bool(stamp and stamp > now() - WINDOW)
+ 
+-    def prepare(self, job_id):
++    def claim(self, job_id):
++        at = now()
++        lease = at + SEND_LEASE
++        with self.sessions.begin() as db:
++            item = db.scalar(update(WhatsAppJob).where(
++                WhatsAppJob.id == job_id, *self.ready(at),
++            ).values(status="sending", next_attempt=lease).returning(WhatsAppJob))
++            if not item:
++                return None
++            open_window = self.window_open(db)
++            if item.kind == "command" and (not open_window or item.received_at <= at - WINDOW):
++                item.status = "expired"
++                item.command = None
++            elif not open_window and not self.config.template:
++                item.status = "waiting"
++            else:
++                item.attempts += 1
++                return lease, not open_window
++        return None
++
++    def prepare(self, job_id, lease):
+         with self.sessions.begin() as db:
+             item = db.scalar(select(WhatsAppJob).where(
+-                WhatsAppJob.id == job_id, WhatsAppJob.status == "pending",
+-            ).with_for_update(skip_locked=True))
+-            if not item or not item.command or item.message:
+-                return
+-            if item.received_at <= now() - WINDOW:
+-                item.status = "expired"
++                WhatsAppJob.id == job_id, WhatsAppJob.status == "sending",
++                WhatsAppJob.next_attempt == lease, WhatsAppJob.next_attempt > now(),
++            ).with_for_update())
++            if not item:
++                return None
++            if item.command:
++                item.message = self.reply(db, item.command)
++                # Commit the action and reply together. Delivery retries reuse the reply.
+                 item.command = None
+-                return
+-            item.message = self.reply(db, item.command)
+-            # Commit the action and its reply together. Retrying delivery never repeats the action.
+-            item.command = None
+-
+-    def deliver(self, job_id):
+-        self.prepare(job_id)
++            return item.message
++
++    def finish(self, job_id, lease, error=None):
+         with self.sessions.begin() as db:
+             item = db.scalar(select(WhatsAppJob).where(
+-                WhatsAppJob.id == job_id, WhatsAppJob.status == "pending",
+-            ).with_for_update(skip_locked=True))
+-            if not item or not item.message:
++                WhatsAppJob.id == job_id, WhatsAppJob.status == "sending",
++                WhatsAppJob.next_attempt == lease,
++            ).with_for_update())
++            if not item:
+                 return
+-            open_window = self.window_open(db)
+-            if not open_window and item.kind == "command":
+-                item.status = "expired"
+-                return
+-            if not open_window and not self.config.template:
+-                item.status = "waiting"
+-                return
+-            try:
+-                self.send(item.message, template=not open_window)
+-            except DeliveryError as error:
+-                item.attempts += 1
++            if error:
+                 item.last_error = str(error)
+                 if error.retryable and item.attempts < MAX_ATTEMPTS:
++                    item.status = "pending"
+                     item.next_attempt = now() + timedelta(seconds=min(900, 15 * 2 ** item.attempts))
+                 else:
+-                    item.status = "failed"
+-                return
+-            item.message = ""
+-            item.status = "sent"
+-            item.last_error = None
++                    item.status = "dead_letter"
++            else:
++                item.message = ""
++                item.status = "sent"
++                item.last_error = None
++
++    def deliver(self, job_id):
++        claim = self.claim(job_id)
++        if not claim:
++            return
++        lease, template = claim
++        try:
++            message = self.prepare(job_id, lease)
++        except Exception:
++            self.finish(job_id, lease, DeliveryError("Could not prepare WhatsApp message.", True))
++            return
++        if not message or now() >= lease:
++            self.finish(job_id, lease, DeliveryError("No message was submitted.", False))
++            return
++        try:
++            self.send(message, template=template)
++        except DeliveryError as error:
++            self.finish(job_id, lease, error)
++        else:
++            self.finish(job_id, lease)
+ 
+     def reply(self, db, command):
+         words = command.strip()
+--- a/audit/tests/postgres_smoke.sh
++++ b/audit/tests/postgres_smoke.sh
+@@ -32,7 +32,7 @@
+   *) printf '%s\n' 'The isolated service did not bind to loopback.' >&2; exit 1 ;;
+ esac
+ printf '%s\n' 'PostgreSQL 16, cached image, disposable loopback instance, synthetic schemas and mocked providers.'
+-LIFEOS_AUDIT_EPHEMERAL_PG="postgresql+psycopg://audit_runner:audit-dummy-container-password@$address/lifeos_audit_disposable"   PYTHONDONTWRITEBYTECODE=1 LIFEOS_INTEGRATION_WORKERS=0 "$test_python" -m pytest -q -p no:cacheprovider --tb=short   --basetemp "$scratch/pytest" audit/tests/test_contracts_and_recovery.py   -k 'replayed_learning or mail_history_timeout or drive_deduplicates or mock_meta_timeout'
++LIFEOS_AUDIT_EPHEMERAL_PG="postgresql+psycopg://audit_runner:audit-dummy-container-password@$address/lifeos_audit_disposable"   PYTHONDONTWRITEBYTECODE=1 LIFEOS_INTEGRATION_WORKERS=0 "$test_python" -m pytest -q -p no:cacheprovider --tb=short   --basetemp "$scratch/pytest" audit/tests/test_contracts_and_recovery.py   -k 'replayed_learning or mail_history_timeout or drive_deduplicates or mock_meta_timeout or concurrent_claim or poison_command or verification_transitions'
+ 
+ # Only the isolated synthetic database is backed up and restored.
+ docker_local exec "$identifier" pg_dump -U audit_runner -d lifeos_audit_disposable -Fc > "$scratch/dummy-backup.dump"
+--- a/audit/tests/test_contracts_and_recovery.py
++++ b/audit/tests/test_contracts_and_recovery.py
+@@ -315,7 +315,7 @@
+     original = services.whatsapp.client.post
+ 
+     def timeout(*args, **kwargs):
+-        raise httpx.ReadTimeout("Mock reply timeout")
++        raise httpx.ConnectTimeout("Mock connection timeout")
+ 
+     monkeypatch.setattr(services.whatsapp.client, "post", timeout)
+     services.whatsapp.deliver(job_id)
+@@ -334,7 +334,7 @@
+ 
+ def test_exhausted_delivery_becomes_terminal(lab):
+     client, services, providers, sessions = lab
+-    providers.meta_status = 503
++    providers.meta_status = 429
+     assert notify(client, "Tasks", "max-retries").status_code == 200
+     [job_id] = services.whatsapp.due()
+     for _ in range(6):
+@@ -343,7 +343,7 @@
+             session.get(db.WhatsAppJob, job_id).next_attempt = db.now()
+     with sessions() as session:
+         item = session.get(db.WhatsAppJob, job_id)
+-        assert item.attempts == 6 and item.status == "failed"
++        assert item.attempts == 6 and item.status == "dead_letter"
+     assert services.whatsapp.due() == []
+ 
+ 
+@@ -391,7 +391,6 @@
+     assert status["verified_at"] is None
+ 
+ 
+-@pytest.mark.xfail(strict=True, reason="The sync API returns queued although the account requires reconnection.")
+ def test_known_gap_sync_declines_to_queue_disconnected_account(lab):
+     client, services, _, sessions = lab
+     account = connect(client, "audit")
+@@ -404,7 +403,6 @@
+     assert response.status_code in {400, 409, 422}
+ 
+ 
+-@pytest.mark.xfail(strict=True, reason="An unexpected error in one WhatsApp job aborts the rest of the worker batch.")
+ def test_known_gap_worker_isolates_exception_to_one_job(lab, monkeypatch):
+     _, services, _, _ = lab
+     handled = []
+@@ -415,10 +413,8 @@
+             raise RuntimeError("Synthetic one-job exception")
+         handled.append(job)
+ 
+-    try:
+-        services.deliver_whatsapp()
+-    except RuntimeError:
+-        pass
++    monkeypatch.setattr(services.whatsapp, "deliver", deliver)
++    services.deliver_whatsapp()
+     assert handled == ["next"]
+ 
+ 
+@@ -472,3 +468,85 @@
+     assert not status()["enabled"]
+     assert [call[0] for call in provider.calls] == ["GET", "GET"]
+     assert provider.sent == []
++
++
++def test_ambiguous_whatsapp_submit_is_never_retried(lab, monkeypatch):
++    client, services, _, sessions = lab
++    notify(client, "Add task Ambiguous result", "ambiguous")
++    [job_id] = services.whatsapp.due()
++    calls = []
++
++    def lost_response(*args, **kwargs):
++        calls.append(1)
++        raise httpx.ReadTimeout("Response lost after submission")
++
++    monkeypatch.setattr(services.whatsapp.client, "post", lost_response)
++    services.deliver_whatsapp()
++    services.whatsapp.deliver(job_id)
++    with sessions() as session:
++        assert session.get(db.WhatsAppJob, job_id).status == "dead_letter"
++        assert session.scalar(select(func.count()).select_from(db.Task)) == 1
++    assert calls == [1]
++
++
++def test_pending_command_backoff_does_not_hold_unrelated_alert(lab):
++    client, services, _, sessions = lab
++    notify(client, "Add task First command", "first-backoff")
++    [first] = services.whatsapp.due()
++    notify(client, "Tasks", "second-backoff")
++    with sessions.begin() as session:
++        session.get(db.WhatsAppJob, first).next_attempt = db.now() + timedelta(minutes=5)
++        session.add(db.WhatsAppJob(id="independent", kind="alert", message="Independent alert"))
++    assert services.whatsapp.due() == ["independent"]
++
++
++def test_whatsapp_concurrent_claim_and_restart_never_resubmit(lab):
++    from app.whatsapp import WhatsAppService
++
++    client, services, provider, sessions = lab
++    notify(client, "Add task Single claim", "one-claim")
++    [first] = services.whatsapp.due()
++    with ThreadPoolExecutor(max_workers=8) as workers:
++        list(workers.map(services.whatsapp.deliver, [first] * 12))
++    assert len(provider.sent) == 1
++    with sessions() as session:
++        assert session.scalar(select(func.count()).select_from(db.Task)) == 1
++    notify(client, "Tasks", "abandoned-claim")
++    [abandoned] = services.whatsapp.due()
++    assert services.whatsapp.claim(abandoned)
++    with sessions.begin() as session:
++        session.get(db.WhatsAppJob, abandoned).next_attempt = db.now() - timedelta(seconds=1)
++    restarted = WhatsAppService(services.whatsapp.config, sessions, services.whatsapp.client, services.google)
++    assert restarted.due() == []
++    restarted.deliver(abandoned)
++    with sessions() as session:
++        assert session.get(db.WhatsAppJob, abandoned).status == "dead_letter"
++    assert len(provider.sent) == 1
++
++
++def test_whatsapp_poison_command_retries_then_releases_next_command(lab, monkeypatch):
++    client, services, provider, sessions = lab
++    notify(client, "Tasks", "poison-command")
++    [first] = services.whatsapp.due()
++    notify(client, "Help", "surviving-command")
++    original = services.whatsapp.reply
++
++    def reply(session, command):
++        if command == "Tasks":
++            raise RuntimeError("Mock reply failure")
++        return original(session, command)
++
++    monkeypatch.setattr(services.whatsapp, "reply", reply)
++    for attempt in range(1, 7):
++        assert services.whatsapp.due() == [first]
++        services.deliver_whatsapp()
++        with sessions.begin() as session:
++            job = session.get(db.WhatsAppJob, first)
++            assert job.attempts == attempt
++            if attempt < 6:
++                assert job.next_attempt > db.now()
++                job.next_attempt = db.now()
++            else:
++                assert job.status == "dead_letter"
++    services.deliver_whatsapp()
++    assert len(provider.sent) == 1 and "LifeOS commands" in provider.sent[0]["text"]["body"]

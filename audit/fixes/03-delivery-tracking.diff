@@ -1,0 +1,360 @@
+--- /dev/null
++++ b/alembic/versions/0004_whatsapp_delivery_receipts.py
+@@ -0,0 +1,30 @@
++"""Keep Meta message IDs and signed delivery receipts."""
++
++from alembic import op
++import sqlalchemy as sa
++
++revision = "0004"
++down_revision = "0003"
++branch_labels = None
++depends_on = None
++
++
++def upgrade():
++    op.add_column("whatsapp_jobs", sa.Column("provider_message_id", sa.String(255)))
++    op.create_index("ix_whatsapp_jobs_provider_message_id", "whatsapp_jobs", ["provider_message_id"], unique=True)
++    op.create_table(
++        "whatsapp_delivery",
++        sa.Column("provider_id", sa.String(255), primary_key=True),
++        sa.Column("status", sa.String(16), nullable=False),
++        sa.Column("recorded_at", sa.DateTime(), nullable=False),
++    )
++    op.execute("UPDATE whatsapp_jobs SET status = 'accepted' WHERE status = 'sent'")
++    op.execute("UPDATE whatsapp_jobs SET status = 'dead_letter' WHERE status = 'failed'")
++
++
++def downgrade():
++    op.execute("UPDATE whatsapp_jobs SET status = 'sent' WHERE status = 'accepted'")
++    op.execute("UPDATE whatsapp_jobs SET status = 'failed' WHERE status = 'dead_letter'")
++    op.drop_table("whatsapp_delivery")
++    op.drop_index("ix_whatsapp_jobs_provider_message_id", table_name="whatsapp_jobs")
++    op.drop_column("whatsapp_jobs", "provider_message_id")
+--- a/app/db.py
++++ b/app/db.py
+@@ -174,6 +174,7 @@
+     attempts: Mapped[int] = mapped_column(default=0)
+     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+     last_error: Mapped[str | None] = mapped_column(String(255))
++    provider_message_id: Mapped[str | None] = mapped_column(String(255), unique=True, index=True)
+ 
+ 
+ class WhatsAppVerification(Base):
+@@ -182,3 +183,11 @@
+     fingerprint: Mapped[str] = mapped_column(String(64), primary_key=True)
+     checked_at: Mapped[datetime] = mapped_column(UTCDateTime())
+     verified_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
++
++
++class WhatsAppDelivery(Base):
++    __tablename__ = "whatsapp_delivery"
++
++    provider_id: Mapped[str] = mapped_column(String(255), primary_key=True)
++    status: Mapped[str] = mapped_column(String(16))
++    recorded_at: Mapped[datetime] = mapped_column(UTCDateTime())
+--- a/app/integration_routes.py
++++ b/app/integration_routes.py
+@@ -9,9 +9,8 @@
+ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
+ from fastapi.responses import PlainTextResponse, RedirectResponse
+ from pydantic import BaseModel, Field
+-from sqlalchemy import func, select
+-
+-from .db import Settings, WhatsAppJob, now
++
++from .db import Settings, now
+ from .google_api import GoogleError
+ from .google_service import CALLBACK_PATH, STATE_AGE, STATE_COOKIE
+ from .security import require_owner, token_matches
+@@ -48,7 +47,7 @@
+     active_window = False
+     if setup.whatsapp:
+         with setup.whatsapp.sessions() as db:
+-            counts = dict(db.execute(select(WhatsAppJob.status, func.count()).group_by(WhatsAppJob.status)).all())
++            counts = setup.whatsapp.status_counts(db)
+             active_window = setup.whatsapp.window_open(db)
+             verification = setup.whatsapp.verification_status(db)
+     return {
+@@ -60,8 +59,9 @@
+                      "enabled": verification["status"] == "connected", "error": setup.whatsapp_error,
+                      "template": bool(delivery and delivery.template), "window_open": active_window,
+                      "pending": counts.get("pending", 0), "waiting": counts.get("waiting", 0),
+-                     "failed": counts.get("failed", 0) + counts.get("dead_letter", 0),
+-                     "dead_letter": counts.get("dead_letter", 0)},
++                     **{status: counts.get(status, 0) for status in (
++                         "accepted", "sent", "delivered", "read", "failed", "dead_letter",
++                     )}},
+     }
+ 
+ 
+--- a/app/whatsapp.py
++++ b/app/whatsapp.py
+@@ -8,10 +8,12 @@
+ from zoneinfo import ZoneInfo
+ 
+ import httpx
+-from sqlalchemy import func, or_, select, update
++from sqlalchemy import case, func, or_, select, update
++from sqlalchemy.dialects.postgresql import insert as pg_insert
++from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+ from sqlalchemy.orm import aliased
+ 
+-from .db import Attempt, Audit, Milestone, Programme, Settings, Task, WhatsAppJob, WhatsAppVerification, now
++from .db import Attempt, Audit, Milestone, Programme, Settings, Task, WhatsAppDelivery, WhatsAppJob, WhatsAppVerification, now
+ from .google_api import GoogleError, clean_text, whatsapp_mail_text
+ from .google_service import digest
+ from .seed import insert_missing
+@@ -21,6 +23,7 @@
+ AUTHENTICATED_MESSAGE_MAX_AGE = WINDOW
+ MAX_ATTEMPTS = 6
+ SEND_LEASE = timedelta(minutes=2)
++RECEIPT_RANK = {"sent": 1, "failed": 2, "delivered": 3, "read": 4}
+ 
+ 
+ @dataclass(frozen=True)
+@@ -57,6 +60,10 @@
+         return cls(*values, version, template, language)
+ 
+ 
++def valid_provider_id(value):
++    return isinstance(value, str) and 0 < len(value) <= 255 and value.isascii() and value.isprintable()
++
++
+ def authentic(secret, raw, signature):
+     expected = "sha256=" + hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+     return hmac.compare_digest(expected.encode(), signature.encode())
+@@ -117,11 +124,23 @@
+         if payload.get("object") != "whatsapp_business_account":
+             return
+         received = []
++        receipts = []
+         for entry in payload.get("entry", []):
+             for change in entry.get("changes", []):
+                 value = change.get("value", {})
+                 if change.get("field") != "messages" or value.get("metadata", {}).get("phone_number_id") != self.config.phone_id:
+                     continue
++                for receipt in value.get("statuses", []):
++                    if not isinstance(receipt, dict) or receipt.get("recipient_id") != self.config.owner_number:
++                        continue
++                    provider_id, status = receipt.get("id"), receipt.get("status")
++                    if not valid_provider_id(provider_id) or not isinstance(status, str) or status not in RECEIPT_RANK:
++                        continue
++                    try:
++                        stamp = datetime.fromtimestamp(int(str(receipt.get("timestamp"))), tz=UTC)
++                    except (ValueError, OverflowError, OSError):
++                        continue
++                    receipts.append((provider_id, status, stamp))
+                 for item in value.get("messages", []):
+                     if item.get("from") != self.config.owner_number or item.get("type") != "text":
+                         continue
+@@ -138,13 +157,36 @@
+                         "id": digest(f"whatsapp:{item['id']}"), "kind": "command", "command": body[:1000],
+                         "message": "", "received_at": stamp,
+                     })
+-        if received:
++        if received or receipts:
+             with self.sessions.begin() as db:
+-                insert_missing(db, WhatsAppJob, received)
+-                # Wake the worker for notifications waiting for an open WhatsApp window.
+-                db.execute(update(WhatsAppJob).where(
+-                    WhatsAppJob.kind == "alert", WhatsAppJob.status == "waiting",
+-                ).values(status="pending", next_attempt=now()))
++                # Consistent lock order also covers concurrent, overlapping batches.
++                self.record_receipts(db, receipts)
++                if received:
++                    insert_missing(db, WhatsAppJob, received)
++                    db.execute(update(WhatsAppJob).where(
++                        WhatsAppJob.kind == "alert", WhatsAppJob.status == "waiting",
++                    ).values(status="pending", next_attempt=now()))
++
++    @staticmethod
++    def record_receipts(db, receipts):
++        insert = pg_insert if db.bind.dialect.name == "postgresql" else sqlite_insert
++        current_rank = case(RECEIPT_RANK, value=WhatsAppDelivery.status, else_=0)
++        # Delivered/read prove receipt even if a stale failure arrives later.
++        for provider_id, status, stamp in sorted(receipts):
++            query = insert(WhatsAppDelivery).values(provider_id=provider_id, status=status, recorded_at=stamp)
++            db.execute(query.on_conflict_do_update(
++                index_elements=[WhatsAppDelivery.provider_id],
++                set_={"status": status, "recorded_at": stamp},
++                where=or_(current_rank < RECEIPT_RANK[status],
++                          (WhatsAppDelivery.status == status) & (WhatsAppDelivery.recorded_at < stamp)),
++            ))
++
++    @staticmethod
++    def status_counts(db):
++        status = func.coalesce(WhatsAppDelivery.status, WhatsAppJob.status)
++        return dict(db.execute(select(status, func.count()).select_from(WhatsAppJob)
++                               .outerjoin(WhatsAppDelivery, WhatsAppDelivery.provider_id == WhatsAppJob.provider_message_id)
++                               .group_by(status)).all())
+ 
+     def send(self, message, *, template=False):
+         payload = {"messaging_product": "whatsapp", "to": self.config.owner_number}
+@@ -174,10 +216,11 @@
+             )
+         try:
+             confirmed = result.json().get("messages", [{}])[0].get("id")
+-        except (ValueError, IndexError, AttributeError):
++        except (ValueError, IndexError, AttributeError, TypeError, KeyError):
+             confirmed = None
+-        if not confirmed:
++        if not valid_provider_id(confirmed):
+             raise DeliveryError("WhatsApp did not confirm that it accepted the message.", False)
++        return confirmed
+ 
+     @staticmethod
+     def ready(at):
+@@ -239,7 +282,7 @@
+                 item.command = None
+             return item.message
+ 
+-    def finish(self, job_id, lease, error=None):
++    def finish(self, job_id, lease, error=None, *, provider_id=None):
+         with self.sessions.begin() as db:
+             item = db.scalar(select(WhatsAppJob).where(
+                 WhatsAppJob.id == job_id, WhatsAppJob.status == "sending",
+@@ -256,7 +299,8 @@
+                     item.status = "dead_letter"
+             else:
+                 item.message = ""
+-                item.status = "sent"
++                item.status = "accepted"
++                item.provider_message_id = provider_id
+                 item.last_error = None
+ 
+     def deliver(self, job_id):
+@@ -273,11 +317,11 @@
+             self.finish(job_id, lease, DeliveryError("No message was submitted.", False))
+             return
+         try:
+-            self.send(message, template=template)
++            provider_id = self.send(message, template=template)
+         except DeliveryError as error:
+             self.finish(job_id, lease, error)
+         else:
+-            self.finish(job_id, lease)
++            self.finish(job_id, lease, provider_id=provider_id)
+ 
+     def reply(self, db, command):
+         words = command.strip()
+--- a/audit/tests/postgres_smoke.sh
++++ b/audit/tests/postgres_smoke.sh
+@@ -32,7 +32,7 @@
+   *) printf '%s\n' 'The isolated service did not bind to loopback.' >&2; exit 1 ;;
+ esac
+ printf '%s\n' 'PostgreSQL 16, cached image, disposable loopback instance, synthetic schemas and mocked providers.'
+-LIFEOS_AUDIT_EPHEMERAL_PG="postgresql+psycopg://audit_runner:audit-dummy-container-password@$address/lifeos_audit_disposable"   PYTHONDONTWRITEBYTECODE=1 LIFEOS_INTEGRATION_WORKERS=0 "$test_python" -m pytest -q -p no:cacheprovider --tb=short   --basetemp "$scratch/pytest" audit/tests/test_contracts_and_recovery.py   -k 'replayed_learning or mail_history_timeout or drive_deduplicates or mock_meta_timeout or concurrent_claim or poison_command or verification_transitions'
++LIFEOS_AUDIT_EPHEMERAL_PG="postgresql+psycopg://audit_runner:audit-dummy-container-password@$address/lifeos_audit_disposable"   PYTHONDONTWRITEBYTECODE=1 LIFEOS_INTEGRATION_WORKERS=0 "$test_python" -m pytest -q -p no:cacheprovider --tb=short   --basetemp "$scratch/pytest" audit/tests/test_contracts_and_recovery.py   -k 'replayed_learning or mail_history_timeout or drive_deduplicates or mock_meta_timeout or concurrent_claim or poison_command or verification_transitions or signed_receipts or early_whatsapp'
+ 
+ # Only the isolated synthetic database is backed up and restored.
+ docker_local exec "$identifier" pg_dump -U audit_runner -d lifeos_audit_disposable -Fc > "$scratch/dummy-backup.dump"
+--- a/audit/tests/test_contracts_and_recovery.py
++++ b/audit/tests/test_contracts_and_recovery.py
+@@ -329,7 +329,7 @@
+     assert len(providers.sent) == 1
+     with sessions() as session:
+         assert session.scalar(select(func.count()).select_from(db.Task)) == 1
+-        assert session.get(db.WhatsAppJob, job_id).status == "sent"
++        assert session.get(db.WhatsAppJob, job_id).status == "accepted"
+ 
+ 
+ def test_exhausted_delivery_becomes_terminal(lab):
+@@ -550,3 +550,56 @@
+                 assert job.status == "dead_letter"
+     services.deliver_whatsapp()
+     assert len(provider.sent) == 1 and "LifeOS commands" in provider.sent[0]["text"]["body"]
++
++
++def delivery_webhook(client, status, *, provider_id="dummy-provider-acceptance", owner=OWNER,
++                     valid=True, stamp=None):
++    packet = {
++        "object": "whatsapp_business_account", "entry": [{"changes": [{"field": "messages", "value": {
++            "metadata": {"phone_number_id": PHONE}, "statuses": [{
++                "id": provider_id, "recipient_id": owner, "status": status,
++                "timestamp": str(int((stamp or db.now()).timestamp())),
++            }],
++        }}]}],
++    }
++    raw = json.dumps(packet).encode()
++    signature = hmac.new(DUMMY_SIGNATURE_KEY.encode(), raw, hashlib.sha256).hexdigest() if valid else "bad"
++    return client.post("/v1/whatsapp/webhook", content=raw, headers={"X-Hub-Signature-256": f"sha256={signature}"})
++
++
++def test_api_acceptance_and_signed_receipts_are_distinct(lab):
++    client, services, _, sessions = lab
++    notify(client, "Help", "receipt-command")
++    [job_id] = services.whatsapp.due()
++    services.whatsapp.deliver(job_id)
++    with sessions() as session:
++        assert session.get(db.WhatsAppJob, job_id).status == "accepted"
++
++    def count(status):
++        return client.get("/v1/connections").json()["whatsapp"][status]
++
++    assert count("accepted") == 1 and count("delivered") == 0
++    assert delivery_webhook(client, "delivered", valid=False).status_code == 403
++    assert delivery_webhook(client, "delivered", owner="441234567890").status_code == 200
++    assert count("accepted") == 1
++    stamp = db.now()
++    for status in ("sent", "delivered", "read"):
++        assert delivery_webhook(client, status, stamp=stamp).status_code == 200
++        assert delivery_webhook(client, status, stamp=stamp).status_code == 200
++        assert count(status) == 1
++    for status in ("sent", "delivered", "failed"):
++        assert delivery_webhook(client, status, stamp=stamp + timedelta(seconds=1)).status_code == 200
++    assert count("read") == 1 and count("delivered") == 0
++    with sessions() as session:
++        assert session.scalar(select(func.count()).select_from(db.WhatsAppDelivery)) == 1
++
++
++def test_early_whatsapp_failed_receipt_is_attached_when_ack_arrives(lab):
++    client, services, _, _ = lab
++    stamp = db.now()
++    assert delivery_webhook(client, "failed", stamp=stamp).status_code == 200
++    notify(client, "Help", "early-receipt")
++    services.deliver_whatsapp()
++    assert delivery_webhook(client, "sent", stamp=stamp - timedelta(seconds=5)).status_code == 200
++    status = client.get("/v1/connections").json()["whatsapp"]
++    assert status["failed"] == 1 and status["accepted"] == 0
+--- a/static/connections.js
++++ b/static/connections.js
+@@ -106,7 +106,8 @@
+     const whatsAppDetail = whatsapp.configured
+       ? `<p>${whatsapp.window_open ? "Your WhatsApp conversation window is open."
+           : whatsapp.template ? "An outbound template is configured." : "Send LifeOS a message to open a reply window. Proactive alerts outside that window require an approved template."}</p>
+-         <p>${whatsapp.pending} queued · ${whatsapp.waiting} waiting for a conversation · ${whatsapp.failed} failed</p>`
++         <p>${whatsapp.pending} queued · ${whatsapp.waiting} waiting for a conversation · ${whatsapp.dead_letter ?? 0} dead-lettered</p>
++         <p>${whatsapp.accepted ?? 0} accepted · ${whatsapp.sent ?? 0} sent · ${whatsapp.delivered ?? 0} delivered · ${whatsapp.read ?? 0} read · ${whatsapp.failed} failed</p>`
+       : `<p>${esc(whatsapp.error || "Add your WhatsApp Business Cloud API settings to the LifeOS server. LifeOS accepts commands from your configured owner number.")}</p>`;
+     return `
+       <div class="track-grid connection-services">
+--- a/tests/test_integrations.py
++++ b/tests/test_integrations.py
+@@ -57,7 +57,7 @@
+                 self.fail_next_send = False
+                 return httpx.Response(429, json={})
+             self.sent.append(json.loads(request.content))
+-            return httpx.Response(200, json={"messages": [{"id": "provider-confirmed"}]})
++            return httpx.Response(200, json={"messages": [{"id": f"provider-confirmed-{len(self.sent)}"}]})
+ 
+         account = request.headers["authorization"].removeprefix("Bearer access-")
+         if path == "/oauth2/v3/userinfo":
+@@ -253,7 +253,7 @@
+     services.whatsapp.deliver(reply)
+     with sessions() as session:
+         assert session.scalar(select(func.count()).select_from(db.Task)) == 1
+-        assert session.get(db.WhatsAppJob, reply).status == "sent"
++        assert session.get(db.WhatsAppJob, reply).status == "accepted"
+     assert provider.sent[0]["text"]["body"] == "Task saved: Submit research draft"
+ 
+ 
+@@ -280,7 +280,7 @@
+     assert "research@example.com" in summary and "Excerpt for research" in summary
+     assert "\n" not in summary
+     with sessions() as session:
+-        assert session.get(db.WhatsAppJob, job_id).status == "sent"
++        assert session.get(db.WhatsAppJob, job_id).status == "accepted"
+ 
+ 
+ def test_whatsapp_mail_redacts_authentication_details():
