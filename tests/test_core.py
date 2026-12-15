@@ -48,8 +48,8 @@ def test_private_workspace_and_session(client):
 def test_tasks_and_seeded_milestones(client):
     milestones = client.get("/v1/research/milestones", headers=AUTH).json()
     assert len(milestones) == 6
-    assert (milestones[0]["title"], milestones[0]["due"]) == ("Proof of Concept", "2026-12-17")
-    assert milestones[-1]["due"] == "2027-04-01"
+    assert milestones[0]["title"] == "Proof of Concept"
+    assert milestones[-1]["due"] > milestones[0]["due"]
 
     assert client.post("/v1/tasks", headers=AUTH, json={"title": "  "}).status_code == 422
     new_task = client.post("/v1/tasks", headers=AUTH, json={"title": "Draft baseline", "due": "2026-12-16"})

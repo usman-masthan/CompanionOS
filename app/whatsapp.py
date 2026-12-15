@@ -337,7 +337,7 @@ class WhatsAppService:
         words = command.strip()
         normalized = " ".join(words.lower().rstrip("?!").split())
         if normalized in {"help", "commands", "hi", "hello"}:
-            return ("LifeOS commands\nSummary · Tasks · Important mail · Find mail <query> · Calendar · Find files <name>\n"
+            return ("CompanionOS commands\nSummary · Tasks · Important mail · Find mail <query> · Calendar · Find files <name>\n"
                     "Add task <title> · Completed DevOps Day 13 · Completed MLOps Day 8")
         if normalized in {"summary", "today", "what's due this week", "what is due this week"}:
             return self.summary(db)
@@ -362,7 +362,7 @@ class WhatsAppService:
             return f"Task saved: {task.title}"
         if match := re.fullmatch(r"(?:completed|log)\s+(devops|mlops)\s+day\s+([0-9]{1,3})\.?", words, re.IGNORECASE):
             return self.log_day(db, match[1].lower(), int(match[2]))
-        return "I didn’t recognise that command. Send Help to see what you can ask LifeOS to do."
+        return "I didn’t recognise that command. Send Help to see what you can ask CompanionOS to do."
 
     def summary(self, db):
         today = now().astimezone(ZoneInfo(db.get(Settings, 1).timezone)).date()
@@ -375,7 +375,7 @@ class WhatsAppService:
         if messages:
             subject, _ = whatsapp_mail_text(messages[0]["subject"], messages[0]["snippet"])
             mail = f"Latest important mail: {subject}"
-        return f"LifeOS summary\n{self.tasks(db)}\n\nFYP due or overdue this week\n{deadlines or 'No milestones due.'}\n\n{mail}"
+        return f"CompanionOS summary\n{self.tasks(db)}\n\nFYP due or overdue this week\n{deadlines or 'No milestones due.'}\n\n{mail}"
 
     def tasks(self, db):
         tasks = db.scalars(select(Task).where(Task.completed.is_(False)).order_by(
@@ -387,7 +387,7 @@ class WhatsAppService:
     def important(self):
         items = self.google.inbox()["items"][:5] if self.google else []
         if not items:
-            return "No saved important mail. Connect your Google accounts in LifeOS to import it."
+            return "No saved important mail. Connect your Google accounts in CompanionOS to import it."
         lines = []
         for row in items:
             subject, _ = whatsapp_mail_text(row["subject"], row["snippet"])

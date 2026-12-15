@@ -1,11 +1,11 @@
-# LifeOS v0.2
+# CompanionOS v0.2
 
-LifeOS is a single-owner workspace for Project 100. It runs without an AI provider or external account. The architecture uses FastAPI for application logic, SQLAlchemy and Alembic for data access and migrations, and PostgreSQL in Docker Compose. The dashboard uses browser-native HTML, CSS, and JavaScript, with local fonts and icons.
+CompanionOS is a single-owner workspace. It runs without an AI provider or external account. The architecture uses FastAPI for application logic, SQLAlchemy and Alembic for data access and migrations, and PostgreSQL in Docker Compose. The dashboard uses browser-native HTML, CSS, and JavaScript, with local fonts and icons.
 
 ## What works
 
 - Create and edit tasks, set priorities and due dates, complete and reopen tasks, and filter by date, completion, or category.
-- Track the six HeteroCal-FL milestones from the project brief, add milestones, and record research diary entries.
+- Track research milestones, add milestones, and record research diary entries.
 - Log DevOps and MLOps challenge attempts with outcome, duration, and notes. Progress counts distinct completed challenge days per programme. A repeated request with the same `event_id` and payload returns the existing record.
 - Record Ibadah routines and workouts in private logs, search tasks and milestones, change workspace time zone, and export records and audit events as JSON.
 - The Cloud preview seeds sample activity for exploration. A new installation starts with the supplied deadlines and both learning programmes. To add sample activity, set `LIFEOS_DEMO=1` before starting a fresh database.
@@ -48,7 +48,7 @@ For an HTTPS deployment behind a trusted reverse proxy, set `LIFEOS_SECURE_COOKI
 
 ## Architecture
 
-The browser loads static HTML, CSS, and JavaScript from FastAPI. Owner-authenticated routes read and write LifeOS records through SQLAlchemy. Docker Compose starts PostgreSQL with a persistent volume, and the application applies Alembic migrations during startup.
+The browser loads static HTML, CSS, and JavaScript from FastAPI. Owner-authenticated routes read and write CompanionOS records through SQLAlchemy. Docker Compose starts PostgreSQL with a persistent volume, and the application applies Alembic migrations during startup.
 
 Optional background workers sync up to three read-only Google accounts, queue alerts and process WhatsApp commands. Signed Meta webhooks supply inbound messages and delivery receipts. The owner-only `/v1/operations` endpoint and app logs report dead letters, webhook failures, expiring tokens and backlog. Provider and staging setup are documented in the [staging runbook](audit/03-staging-runbook.md).
 
@@ -63,7 +63,7 @@ Optional background workers sync up to three read-only Google accounts, queue al
 
 ## API
 
-Scripts send `Authorization: Bearer <owner-token>`. The browser client signs in with a same-site session cookie and includes a LifeOS request header for mutations.
+Scripts send `Authorization: Bearer <owner-token>`. The browser client signs in with a same-site session cookie and includes a CompanionOS request header for mutations.
 
 | Operations | Routes |
 | --- | --- |
@@ -99,13 +99,13 @@ pip install -r requirements-dev.txt
 python -m pytest -q tests audit/tests
 ```
 
-LifeOS v0.2 includes Google account linking and an official WhatsApp Business Cloud API integration. The live setup instructions are in [Google and WhatsApp setup](docs/integrations.md).
+CompanionOS v0.2 includes Google account linking and an official WhatsApp Business Cloud API integration. The live setup instructions are in [Google and WhatsApp setup](docs/integrations.md).
 
 The WhatsApp assistant uses supported commands and summaries drawn from saved records and provider excerpts. Provider-backed AI, n8n workflows, and conflict-aware schedule editing are later milestones.
 
 ## Audit and current status
 
-LifeOS is ready for a **local trial with dummy data**. Real Google and Meta verification and always-on hosting are pending. The latest audit cycle covered provider behaviour with mocks, PostgreSQL recovery, desktop and mobile Chromium, and dashboard response time. The dashboard regression check measured 71.7 ms p95 on localhost with 3,600 synthetic records and eight concurrent requests.
+CompanionOS is ready for a **local trial with dummy data**. Real Google and Meta verification and always-on hosting are pending. The latest audit cycle covered provider behaviour with mocks, PostgreSQL recovery, desktop and mobile Chromium, and dashboard response time. The dashboard regression check measured 71.7 ms p95 on localhost with 3,600 synthetic records and eight concurrent requests.
 
 - [System profile](audit/01-system-profile.md)
 - [Full audit and remediation](audit/02-full-audit.md)
@@ -113,3 +113,7 @@ LifeOS is ready for a **local trial with dummy data**. Real Google and Meta veri
 - [Evidence summary](audit/evidence/SUMMARY.md)
 
 The full local audit runner also uses Node.js, Playwright, system Chromium, and a local Docker daemon with a cached PostgreSQL 16 Alpine image. Its static demo check uses the separate `lifeos-sites-preview` workspace. The pytest command above runs from a standalone clone.
+
+## Public repository safety
+
+Keep credentials, real account details, databases and owner records outside Git. Review [SECURITY.md](SECURITY.md) before committing.

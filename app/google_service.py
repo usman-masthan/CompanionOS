@@ -146,7 +146,7 @@ class GoogleService:
                 GoogleOAuthState.state_hash == digest(state), GoogleOAuthState.expires > now()
             ).returning(GoogleOAuthState.verifier, GoogleOAuthState.account_id)).first()
         if row is None:
-            raise GoogleError(400, "This Google authorization expired. Start again from LifeOS.")
+            raise GoogleError(400, "This Google authorization expired. Start again from CompanionOS.")
         return row
 
     def request_token(self, form):
@@ -165,7 +165,7 @@ class GoogleService:
             "redirect_uri": self.config.redirect,
         })
         if not DATA_SCOPES.issubset(set(grant.get("scope", "").split())):
-            raise GoogleError(403, "Grant LifeOS access to Gmail, Drive, and Calendar to complete the connection.")
+            raise GoogleError(403, "Grant CompanionOS access to Gmail, Drive, and Calendar to complete the connection.")
         access = grant.get("access_token")
         if not access:
             raise GoogleError(502, "Google did not issue an access token.")

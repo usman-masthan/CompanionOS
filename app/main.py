@@ -38,7 +38,7 @@ async def lifespan(app: FastAPI):
         yield
 
 
-app = FastAPI(title="LifeOS", version="0.2.0", lifespan=lifespan,
+app = FastAPI(title="CompanionOS", version="0.2.0", lifespan=lifespan,
               docs_url=None, redoc_url=None, openapi_url=None)
 
 
@@ -57,7 +57,7 @@ async def secure_requests(request: Request, call_next):
             )
         )
     ):
-        return JSONResponse({"detail": "This request must originate in LifeOS."}, status_code=403)
+        return JSONResponse({"detail": "This request must originate in CompanionOS."}, status_code=403)
     try:
         response = await call_next(request)
     except Exception:
@@ -424,7 +424,7 @@ def source_archive():
     archive = os.environ.get("LIFEOS_SOURCE_ARCHIVE")
     if not archive or not Path(archive).is_file():
         raise HTTPException(404, "A source bundle is unavailable on this instance.")
-    return FileResponse(archive, filename="LifeOS-Agent.zip", media_type="application/zip")
+    return FileResponse(archive, filename="CompanionOS-Agent.zip", media_type="application/zip")
 
 
 app.include_router(api)

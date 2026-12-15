@@ -33,7 +33,7 @@ def http_request(client, method, url, *, missing_ok=False, **options):
     try:
         response = client.request(method, url, **options)
     except httpx.RequestError as error:
-        raise GoogleError(503, "Google did not respond. LifeOS will try again.") from error
+        raise GoogleError(503, "Google did not respond. CompanionOS will try again.") from error
     status = response.status_code
     if missing_ok and status == 404:
         return None

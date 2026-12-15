@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import timedelta
 from uuid import NAMESPACE_URL, uuid5
 from zoneinfo import ZoneInfo
 
@@ -8,12 +8,12 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from .db import Activity, Attempt, Milestone, Programme, Settings, Task, now
 
 MILESTONES = (
-    ("Proof of Concept", date(2026, 12, 17)),
-    ("Design and Prototype", date(2027, 1, 21)),
-    ("IPD assessment", date(2027, 2, 11)),
-    ("Testing and Evaluation", date(2027, 3, 4)),
-    ("First Thesis Draft", date(2027, 3, 18)),
-    ("Final submission", date(2027, 4, 1)),
+    ("Proof of Concept", 7),
+    ("Design and Prototype", 14),
+    ("IPD assessment", 21),
+    ("Testing and Evaluation", 30),
+    ("First Thesis Draft", 45),
+    ("Final submission", 60),
 )
 
 
@@ -34,8 +34,8 @@ def seed(db, demo=False):
         return
 
     insert_missing(db, Milestone, [
-        {"id": stable_id(f"milestone/{title}"), "title": title, "due": due}
-        for title, due in MILESTONES
+        {"id": stable_id(f"milestone/{title}"), "title": title, "due": now().date() + timedelta(days=days)}
+        for title, days in MILESTONES
     ])
     insert_missing(db, Programme, [
         {"id": "devops", "title": "100 Days of DevOps", "total": 100},
@@ -48,7 +48,7 @@ def seed(db, demo=False):
 def add_examples(db):
     today = now().astimezone(ZoneInfo("Asia/Colombo")).date()
     examples = [
-        ("Refine the HeteroCal-FL baseline", "research", "high", today, False),
+        ("Review a sample baseline", "research", "high", today, False),
         ("Complete DevOps Day 13", "devops", "medium", today, False),
         ("Review experiment tracking notes", "mlops", "medium", today, False),
         ("Evening walk", "fitness", "low", today, False),

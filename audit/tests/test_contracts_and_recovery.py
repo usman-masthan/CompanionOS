@@ -158,7 +158,7 @@ def test_incomplete_oauth_permissions_leave_no_account(lab):
     assert response.status_code == 303
     summary = parse_qs(urlsplit(response.headers["location"]).query)
     assert summary["google"] == ["error"]
-    assert "Grant LifeOS access" in summary["message"][0]
+    assert "Grant CompanionOS access" in summary["message"][0]
     assert services.google.accounts() == []
     assert [call[2] for call in provider.calls] == ["/token"]
 
@@ -549,7 +549,7 @@ def test_whatsapp_poison_command_retries_then_releases_next_command(lab, monkeyp
             else:
                 assert job.status == "dead_letter"
     services.deliver_whatsapp()
-    assert len(provider.sent) == 1 and "LifeOS commands" in provider.sent[0]["text"]["body"]
+    assert len(provider.sent) == 1 and "CompanionOS commands" in provider.sent[0]["text"]["body"]
 
 
 def delivery_webhook(client, status, *, provider_id="dummy-provider-acceptance", owner=OWNER,

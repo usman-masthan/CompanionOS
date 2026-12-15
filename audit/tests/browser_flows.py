@@ -38,7 +38,7 @@ def configure_network(page, origin, *, oauth=False):
 
 def sign_in(page, url):
     page.goto(url)
-    expect(page.get_by_role("heading", name="Sign in to LifeOS")).to_be_visible()
+    expect(page.get_by_role("heading", name="Sign in to CompanionOS")).to_be_visible()
     page.get_by_label("Owner access token").fill(OWNER_TOKEN)
     page.get_by_role("button", name="Sign in", exact=True).click()
     expect(page.get_by_role("heading", name="Overview", exact=True)).to_be_visible()
@@ -148,7 +148,7 @@ def desktop(browser, url):
     assert "google_saved_mail" not in payload and "whatsapp_jobs" not in payload
 
     page.get_by_role("button", name="Sign out").click()
-    expect(page.get_by_role("heading", name="Sign in to LifeOS")).to_be_visible()
+    expect(page.get_by_role("heading", name="Sign in to CompanionOS")).to_be_visible()
     assert page.request.get(f"{url}/v1/dashboard").status == 401
     assert not errors and not blocked, (errors, blocked)
     page.close()
