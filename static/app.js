@@ -7,7 +7,7 @@ const scrim = document.querySelector("#scrim");
 const narrowScreen = window.matchMedia("(max-width: 700px)");
 
 const pages = {
-  overview: "Overview", tasks: "Tasks", research: "Research", learning: "Learning",
+  overview: "Overview", coach: "Coach", tasks: "Tasks", research: "Research", learning: "Learning",
   ibadah: "Ibadah", fitness: "Fitness", settings: "Settings", connections: "Connections",
 };
 const categories = {
@@ -351,7 +351,7 @@ function settingsPage() {
 const templates = {
   overview, tasks: tasksPage, research: researchPage, learning: learningPage,
   ibadah: () => routinePage("ibadah"), fitness: () => routinePage("fitness"), settings: settingsPage,
-  connections: () => lifeOSConnections.page(),
+  connections: () => lifeOSConnections.page(), coach: () => coachView.page(),
 };
 
 function render() {

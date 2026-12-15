@@ -14,6 +14,7 @@ from sqlalchemy import func, literal, select, text, union_all
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session as DBSession
 
+from .coach_routes import router as coach_api
 from .db import Activity, Attempt, Audit, Milestone, Programme, Session, Settings, Task, now
 from .google_api import GoogleError
 from .integration_routes import owner as connection_api, webhook as integration_webhooks
@@ -428,6 +429,7 @@ def source_archive():
 
 
 app.include_router(api)
+app.include_router(coach_api)
 app.include_router(connection_api)
 app.include_router(integration_webhooks)
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
