@@ -6,6 +6,9 @@ from contextlib import asynccontextmanager
 
 import httpx
 
+from .coach import Coach
+from .coach_ai import provider_from_env
+from .coach_schedule import schedule
 from .google_service import GoogleConfig, GoogleService
 from .operations import CHECK_INTERVAL, Operations
 from .whatsapp import WhatsAppConfig, WhatsAppService
@@ -24,6 +27,7 @@ class Integrations:
     def __init__(self, sessions, client, preview):
         self.preview = preview
         self.operations = Operations(sessions)
+        self.coach = None
         self.google = None
         self.whatsapp = None
         self.google_error = self.whatsapp_error = None
@@ -31,6 +35,7 @@ class Integrations:
             return
         google_config, self.google_error = read_config(GoogleConfig.load)
         whatsapp_config, self.whatsapp_error = read_config(WhatsAppConfig.load)
+        self.coach = Coach(sessions, provider_from_env(client), bool(whatsapp_config))
         if google_config:
             self.google = GoogleService(google_config, sessions, client, alerts=bool(whatsapp_config))
         if whatsapp_config:
@@ -91,6 +96,8 @@ async def integration_lifespan(app, sessions):
         if not services.preview:
             jobs.append(asyncio.create_task(services.work(services.check_operations, stop, CHECK_INTERVAL)))
         if os.environ.get("LIFEOS_INTEGRATION_WORKERS", "1") != "0":
+            if services.coach:
+                jobs.append(asyncio.create_task(services.work(lambda: schedule(services.coach), stop, 60)))
             if services.google:
                 jobs.append(asyncio.create_task(services.work(services.sync_accounts, stop, 10)))
             if services.whatsapp:

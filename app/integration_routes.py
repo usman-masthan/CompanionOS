@@ -33,7 +33,7 @@ def services(request: Request):
 def need_google(request: Request):
     setup = services(request)
     if setup.google is None:
-        raise HTTPException(503, setup.google_error or "Configure Google OAuth on your LifeOS server first.")
+        raise HTTPException(503, setup.google_error or "Configure Google OAuth on your CompanionOS server first.")
     return setup.google
 
 
@@ -77,7 +77,7 @@ def operations(request: Request):
 def verify_whatsapp_connection(request: Request):
     setup = services(request)
     if setup.whatsapp is None:
-        raise HTTPException(503, setup.whatsapp_error or "Configure WhatsApp on your LifeOS server first.")
+        raise HTTPException(503, setup.whatsapp_error or "Configure WhatsApp on your CompanionOS server first.")
     return setup.whatsapp.verify_connection()
 
 
@@ -85,7 +85,7 @@ def verify_whatsapp_connection(request: Request):
 def authorize(payload: AuthorizeInput, request: Request, response: Response):
     google = need_google(request)
     if request.headers.get("origin") != google.config.origin:
-        raise HTTPException(409, f"Open LifeOS at {google.config.origin} before connecting a Google account.")
+        raise HTTPException(409, f"Open CompanionOS at {google.config.origin} before connecting a Google account.")
     state, url = google.begin(payload.account_id)
     response.set_cookie(
         STATE_COOKIE, state, max_age=STATE_AGE, path=CALLBACK_PATH, httponly=True,
@@ -103,7 +103,7 @@ def google_callback(request: Request):
     outcome = {"google": "connected"}
     try:
         if not state or not cookie or not hmac.compare_digest(state.encode(), cookie.encode()):
-            raise GoogleError(400, "This Google connection did not start in this browser. Start again from LifeOS.")
+            raise GoogleError(400, "This Google connection did not start in this browser. Start again from CompanionOS.")
         verifier, account_id = google.consume(state)
         code = params.get("code")
         if not code or params.get("error"):

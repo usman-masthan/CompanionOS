@@ -1,10 +1,10 @@
-# LifeOS system profile
+# CompanionOS system profile
 
 ## 1. What LifeOS is and who it serves
 
 **VERIFIED** LifeOS is a personal workspace for Project 100. In the dashboard, one owner can track a final-year research project, record DevOps and MLOps challenge progress, keep Ibadah and fitness logs, and organise tasks. The Google connections add a place to read mail, find files, and view upcoming events. With WhatsApp configured, the owner can use supported commands and receive activity alerts. `README.md:1–11,88–90`, `static/index.html:22–36`, `docs/integrations.md:15–58`.
 
-**INFERRED** The intended user is one person balancing HeteroCal-FL research, two KodeKloud programmes, and personal routines. The product reduces the need to check several places to answer questions such as “what is due?” and “what have I completed?” Google accounts extend that same workspace. `Brief:5–22,255–428`, `app/seed.py:10–17,31–45`, `app/integration_routes.py:41–61,156–196`, `app/whatsapp.py:192–251`.
+**INFERRED** The intended user is one person balancing research project research, two KodeKloud programmes, and personal routines. The product reduces the need to check several places to answer questions such as “what is due?” and “what have I completed?” Google accounts extend that same workspace. `Brief:5–22,255–428`, `app/seed.py:10–17,31–45`, `app/integration_routes.py:41–61,156–196`, `app/whatsapp.py:192–251`.
 
 ## 2. What kind of system it is
 
@@ -15,7 +15,7 @@
 ### Review boundary and evidence
 
 - **VERIFIED** Server source was inspected in `/workspace/work/LifeOS-Agent`. It is an unpacked source tree without local Git history. The sibling Git checkout `/workspace/work/lifeos-sites-preview` was inspected at local commit `96ffc7e`. Its static manifest selects `dist`. All 38 entries in its server download matched the corresponding server files byte for byte at review time. `README.md`, `../lifeos-sites-preview/.openai/hosting.json:1`, `../lifeos-sites-preview/dist/downloads/LifeOS-Agent.zip`, local file and Git inventory.
-- **VERIFIED** “Brief” citations refer to the supplied architecture and development document at `../../attachments/b3e009f7-5d7e-4985-838a-37e3a0f1c5a5/Pasted text.txt`. It describes intended architecture, feature IDs, and acceptance criteria. It explicitly describes its design as proposed. `Brief:1–32,253–428,1311–1374,1505–1529`.
+- **VERIFIED** “Brief” citations refer to the supplied architecture and development document at the original product brief. It describes intended architecture, feature IDs, and acceptance criteria. It explicitly describes its design as proposed. `Brief:1–32,253–428,1311–1374,1505–1529`.
 - **VERIFIED** The existing offline test suite passed **9 tests** using fresh SQLite databases and mock Google and Meta responses. Five application JavaScript files passed syntax checks. A read-only loopback request returned health status `ok` and app version `0.2.0`. These checks made zero provider API calls. Live consent, production PostgreSQL behaviour, delivery to a handset and the hosted preview URL remain unverified in this audit. `tests/test_core.py:16–97`, `tests/test_integrations.py:27–137,169–294`, `app/main.py:141–144`, `static/app.js`, `static/connections.js`, `../lifeos-sites-preview/dist/static/{app,connections,browser-api}.js`.
 - **VERIFIED** The standalone static preview is a localStorage demo with sample records. Its Connections API reports Google and WhatsApp disabled. The server also has a separate trusted-preview mode, which relies on an upstream owner-only gateway and skips provider integrations. `../lifeos-sites-preview/dist/static/browser-api.js:28–96,115–120`, `../lifeos-sites-preview/dist/static/app.js:79–89`, `app/security.py:20–34`, `app/integrations.py:22–35`, `README.md:48`.
 

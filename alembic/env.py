@@ -2,6 +2,7 @@ from alembic import context
 from sqlalchemy import create_engine, pool
 
 from app.db import Base, DATABASE_URL
+from app import coach_models  # register metadata for migrations
 
 
 if context.is_offline_mode():

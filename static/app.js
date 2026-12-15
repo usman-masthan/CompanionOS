@@ -7,7 +7,7 @@ const scrim = document.querySelector("#scrim");
 const narrowScreen = window.matchMedia("(max-width: 700px)");
 
 const pages = {
-  overview: "Overview", tasks: "Tasks", research: "Research", learning: "Learning",
+  overview: "Overview", coach: "Coach", tasks: "Tasks", research: "Research", learning: "Learning",
   ibadah: "Ibadah", fitness: "Fitness", settings: "Settings", connections: "Connections",
 };
 const categories = {
@@ -82,7 +82,7 @@ async function api(path, method = "GET", payload) {
   if (response.status === 204) return null;
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
-    throw Object.assign(new Error(data.detail || "LifeOS could not complete the request."), { status: response.status });
+    throw Object.assign(new Error(data.detail || "CompanionOS could not complete the request."), { status: response.status });
   }
   return response.json();
 }
@@ -227,7 +227,7 @@ function overview() {
   return `${heading("Overview", "", `<span class="date-label">${icon("calendar-days")}${date}</span>
     ${data.demo ? '<span class="demo-label" title="Tasks and progress include sample records">Demo data</span>' : ""}`)}
     <section class="hero" aria-labelledby="greeting"><div class="hero-content">
-      <div class="hero-kicker">${icon("sparkles")}Project 100</div>
+      <div class="hero-kicker">${icon("sparkles")}</div>
       <h2 id="greeting">Good ${daypart}.</h2><p>${summary}</p>
       <div class="hero-actions">${button("New task", "plus", "task", "primary")}
       ${button("Log progress", "zap", "challenge", "secondary")}</div>
@@ -246,7 +246,7 @@ function overview() {
         (due ? `<ul class="rows">${data.tasks.map((task) => taskRow(task)).join("")}</ul>`
           : empty("Nothing due today", "Add a task to plan your next action.", button("New task", "plus", "task", "ghost"))) +
         (due ? `<footer class="panel-footer">${progress(done, due, "Today’s completed tasks")}<span>${done} of ${due} completed</span></footer>` : ""))}
-      ${panel("FYP deadlines", "HeteroCal-FL", link("View research", "research"),
+      ${panel("FYP deadlines", "Research project", link("View research", "research"),
         (pending ? `<ul class="rows">${data.milestones.map((item) => milestoneRow(item)).join("")}</ul>`
           : empty("No open milestones", "Create a milestone to track your next deadline.", button("New milestone", "plus", "milestone", "ghost"))) +
         (pending ? `<footer class="panel-footer">${icon("flag")}<span>${pending} open milestones</span></footer>` : ""), "deadline-panel")}
@@ -287,7 +287,7 @@ function activityPanel(kind) {
 
 function researchPage() {
   const { total, pending } = state.data.milestone_counts;
-  return `${heading("Research", "HeteroCal-FL · Final year project", button("New milestone", "plus", "milestone", "primary"))}
+  return `${heading("Research", "Research milestones and diary", button("New milestone", "plus", "milestone", "primary"))}
     <div class="content-stack">
       ${panel("FYP milestones", `${total - pending} of ${total} milestones completed`, "",
         pagedRows("milestones", (item) => milestoneRow(item, true),
@@ -338,7 +338,7 @@ function settingsPage() {
         <span class="form-error" role="alert"></span>
         <button class="button primary" type="submit">${icon("check")}Save preferences</button>
       </form>`)}
-      ${panel("Data and access", "LifeOS v0.2", "", `<div class="settings-body">
+      ${panel("Data and access", "CompanionOS v0.2", "", `<div class="settings-body">
         <p>${demo ? "This preview includes sample task and learning records. The FYP milestones come from the project brief." : "Export your workspace records as JSON."}</p>
         <div class="settings-links">
           <a href="/v1/export" class="button">${icon("download")}Export records</a>
@@ -351,16 +351,16 @@ function settingsPage() {
 const templates = {
   overview, tasks: tasksPage, research: researchPage, learning: learningPage,
   ibadah: () => routinePage("ibadah"), fitness: () => routinePage("fitness"), settings: settingsPage,
-  connections: () => lifeOSConnections.page(),
+  connections: () => lifeOSConnections.page(), coach: () => coachView.page(),
 };
 
 function render() {
   if (!state.data) return;
   const { settings, demo, task_counts: taskCounts } = state.data;
-  document.title = `${pages[state.page]} · LifeOS`;
+  document.title = `${pages[state.page]} · CompanionOS`;
   document.querySelector("#crumb").textContent = pages[state.page];
   document.querySelector("#profile-name").textContent = settings.name;
-  document.querySelector("#profile-initial").textContent = settings.name === "Personal workspace" ? "L" : [...settings.name][0].toUpperCase();
+  document.querySelector("#profile-initial").textContent = settings.name === "Personal workspace" ? "C" : [...settings.name][0].toUpperCase();
   document.querySelector("#profile-mode").textContent = demo ? "Demo workspace" : "Private workspace";
   document.querySelector("#nav-task-count").textContent = taskCounts.open;
   document.querySelectorAll("[data-page]").forEach((item) => {
@@ -375,6 +375,7 @@ function route(scroll = true) {
   const hash = location.hash.slice(1);
   if (hash === "main") return;
   const page = Object.hasOwn(pages, hash) ? hash : "overview";
+  if (page === "coach" && state.page !== "coach" && state.data) coachView.reload();
   if (state.page !== page) state.lists = {};
   state.page = page;
   setMenu(false);
@@ -407,7 +408,7 @@ function formDialog(title, fields, submitLabel, submit) {
       const message = await submit(Object.fromEntries(new FormData(form)));
       dialog.close();
       notify(message);
-      await refresh().catch(() => notify("Saved. Reload LifeOS to refresh the workspace.", true));
+      await refresh().catch(() => notify("Saved. Reload CompanionOS to refresh the workspace.", true));
     } catch (error) {
       form.querySelector(".form-error").textContent = error.message;
       submitButton.disabled = false;
@@ -543,8 +544,8 @@ function setMenu(open) {
 function renderLogin() {
   state.data = null;
   state.lists = {};
-  document.title = "Sign in · LifeOS";
-  main.innerHTML = `<div class="login-panel">${panel("Sign in to LifeOS", "", "", `
+  document.title = "Sign in · CompanionOS";
+  main.innerHTML = `<div class="login-panel">${panel("Sign in to CompanionOS", "", "", `
     <form class="dialog-form" id="login-form">
       <label>Owner access token<input name="token" type="password" required autocomplete="current-password"></label>
       <span class="form-error" role="alert"></span>
@@ -624,7 +625,7 @@ document.addEventListener("click", async (event) => {
     try {
       await api(`/v1/tasks/${encodeURIComponent(value)}/${completed ? "reopen" : "complete"}`, "POST");
       notify(completed ? "Task reopened." : "Task completed.");
-      await refresh().catch(() => notify("Saved. Reload LifeOS to refresh the workspace.", true));
+      await refresh().catch(() => notify("Saved. Reload CompanionOS to refresh the workspace.", true));
       main.querySelector(`[data-action="toggle-task"][data-value="${CSS.escape(value)}"]`)?.focus();
     } catch (error) {
       notify(error.message, true);
@@ -659,8 +660,8 @@ main.addEventListener("submit", async (event) => {
     const login = form.id === "login-form";
     await api(login ? "/v1/session" : "/v1/settings", login ? "POST" : "PUT", payload);
     if (!login) notify("Preferences saved.");
-    await refresh().catch(() => notify(login ? "Signed in. Reload LifeOS to open your workspace."
-      : "Saved. Reload LifeOS to refresh the workspace.", true));
+    await refresh().catch(() => notify(login ? "Signed in. Reload CompanionOS to open your workspace."
+      : "Saved. Reload CompanionOS to refresh the workspace.", true));
   } catch (error) {
     form.querySelector(".form-error").textContent = error.message;
   } finally {

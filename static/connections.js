@@ -92,9 +92,9 @@ const lifeOSConnections = (() => {
         </div></li>`;
     }).join("");
     const googleDetail = accountRows ? `<ul class="rows">${accountRows}</ul>` : empty(
-      preview ? "Google setup runs on your LifeOS server" : "No Google accounts connected",
+      preview ? "Google setup runs on your CompanionOS server" : "No Google accounts connected",
       google.error || (google.enabled ? "Connect up to three accounts. You’ll choose permissions on Google."
-        : "Add the Google OAuth settings and integration key to your LifeOS server to connect accounts."),
+        : "Add the Google OAuth settings and integration key to your CompanionOS server to connect accounts."),
       google.enabled ? action("Connect Google", "plus", "connect", "", "primary") : "", "plug-2");
     const statusLabels = {
       unconfigured: "Business Cloud API setup required",
@@ -105,10 +105,10 @@ const lifeOSConnections = (() => {
     };
     const whatsAppDetail = whatsapp.configured
       ? `<p>${whatsapp.window_open ? "Your WhatsApp conversation window is open."
-          : whatsapp.template ? "An outbound template is configured." : "Send LifeOS a message to open a reply window. Proactive alerts outside that window require an approved template."}</p>
+          : whatsapp.template ? "An outbound template is configured." : "Send CompanionOS a message to open a reply window. Proactive alerts outside that window require an approved template."}</p>
          <p>${whatsapp.pending} queued · ${whatsapp.waiting} waiting for a conversation · ${whatsapp.dead_letter ?? 0} dead-lettered</p>
          <p>${whatsapp.accepted ?? 0} accepted · ${whatsapp.sent ?? 0} sent · ${whatsapp.delivered ?? 0} delivered · ${whatsapp.read ?? 0} read · ${whatsapp.failed} failed</p>`
-      : `<p>${esc(whatsapp.error || "Add your WhatsApp Business Cloud API settings to the LifeOS server. LifeOS accepts commands from your configured owner number.")}</p>`;
+      : `<p>${esc(whatsapp.error || "Add your WhatsApp Business Cloud API settings to the CompanionOS server. CompanionOS accepts commands from your configured owner number.")}</p>`;
     return `
       <div class="track-grid connection-services">
         ${serviceCard("Gmail", "mail", "orange", "Search your mailbox and import messages Google marked important or starred.")}
@@ -309,7 +309,7 @@ const lifeOSConnections = (() => {
       if (kind === "disconnect") {
         const email = model.setup.google.accounts.find((entry) => entry.id === value)?.email || "this account";
         openDialog("Disconnect Google account", `<div class="dialog-form">
-          <p>Disconnect ${esc(email)} and remove its saved mail and queued alerts from LifeOS?</p>
+          <p>Disconnect ${esc(email)} and remove its saved mail and queued alerts from CompanionOS?</p>
           <div class="dialog-actions"><button class="button" data-action="close" type="button">Cancel</button>
           ${action("Disconnect account", "unlink", "confirm-disconnect", value, "primary")}</div></div>`);
       }

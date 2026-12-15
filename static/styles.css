@@ -305,3 +305,10 @@ dialog::backdrop { background: #080813b9; backdrop-filter: blur(4px); }
   .connection-search { flex-basis: 100%; }
   .connection-row .connection-actions { width: 100%; padding-left: 42px; }
 }
+
+.coach-form { display: grid; gap: .75rem; margin-block: .6rem; }
+.coach-form .button { justify-self: start; }
+.coach-list { list-style: none; padding: 0; }
+.coach-list > li + li { border-top: 1px solid var(--line); padding-top: .7rem; }
+
+.coach-message { white-space: pre-wrap; overflow-wrap: anywhere; }

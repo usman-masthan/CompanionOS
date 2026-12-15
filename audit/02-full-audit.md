@@ -1,4 +1,4 @@
-# LifeOS full-system audit
+# CompanionOS full-system audit
 
 ## Remediation results
 
@@ -53,7 +53,7 @@ The complete local suite ran after each step. The final run had 42 passing tests
 
 ### Scope and evidence rules
 
-The input profile was the provided `audit/01-system-profile.md`, SHA-256 `391702a8f656d828510b0351e6dfb102297de321c90b866734d21160be530066`. “Brief” refers to `../../attachments/b3e009f7-5d7e-4985-838a-37e3a0f1c5a5/Pasted text.txt`. The browser demo is in `../lifeos-sites-preview`. The review uses application source, that profile, the original brief, local command output and disposable-test evidence. At the original baseline, thirty-eight shipped server files matched the pre-audit archive and the demo checkout was clean. The original review added scripts and evidence under `audit/`. Evidence `audit/01-system-profile.md:15–24`, `audit/evidence/07-static.txt:1–3`.
+The input profile was the provided `audit/01-system-profile.md`, SHA-256 `391702a8f656d828510b0351e6dfb102297de321c90b866734d21160be530066`. “Brief” refers to the original product brief. The browser demo is in `../lifeos-sites-preview`. The review uses application source, that profile, the original brief, local command output and disposable-test evidence. At the original baseline, thirty-eight shipped server files matched the pre-audit archive and the demo checkout was clean. The original review added scripts and evidence under `audit/`. Evidence `audit/01-system-profile.md:15–24`, `audit/evidence/07-static.txt:1–3`.
 
 **TESTED** means an observed local result. **SOURCE** means a behaviour or limit established through inspection. **NOT TESTED** means the audit did not execute or validate that condition. Provider traffic used HTTP mocks. Browser traffic was limited to local URLs, with the Google consent redirect intercepted. PostgreSQL ran in a separate cached-image container with temporary synthetic data. No paid/provider calls or changes to existing application data were used. Evidence `audit/tests/provider_mock.py:1–106`, `audit/tests/browser_flows.py:15–37`, `audit/tests/postgres_smoke.sh:1–44`, `audit/evidence/03-performance.json:2–8`.
 
