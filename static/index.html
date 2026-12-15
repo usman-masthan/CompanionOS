@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#10111a">
+  <title>Overview · LifeOS</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/vendor/lucide.min.js" defer></script>
+  <script src="/static/connections.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="shell" id="shell">
+    <aside class="sidebar" id="sidebar" aria-label="Workspace navigation">
+      <a href="#overview" class="brand" aria-label="LifeOS overview">
+        <span class="brand-mark"><i data-lucide="orbit" aria-hidden="true"></i></span>
+        <span>Life<span class="brand-accent">OS</span></span>
+      </a>
+      <nav class="navigation">
+        <div class="nav-group">
+          <span class="nav-caption">Workspace</span>
+          <a href="#overview" data-page="overview"><i data-lucide="layout-dashboard"></i>Overview</a>
+          <a href="#tasks" data-page="tasks"><i data-lucide="list-checks"></i>Tasks<span id="nav-task-count" class="nav-count"></span></a>
+          <a href="#research" data-page="research"><i data-lucide="flask-conical"></i>Research</a>
+          <a href="#learning" data-page="learning"><i data-lucide="graduation-cap"></i>Learning</a>
+          <a href="#connections" data-page="connections"><i data-lucide="plug-2"></i>Connections</a>
+        </div>
+        <div class="nav-group">
+          <span class="nav-caption">Personal</span>
+          <a href="#ibadah" data-page="ibadah"><i data-lucide="moon-star"></i>Ibadah</a>
+          <a href="#fitness" data-page="fitness"><i data-lucide="dumbbell"></i>Fitness</a>
+          <a href="#settings" data-page="settings"><i data-lucide="settings"></i>Settings</a>
+        </div>
+      </nav>
+      <div class="sidebar-footer">
+        <a href="#settings" class="workspace-profile">
+          <span class="avatar" id="profile-initial">L</span>
+          <span class="profile-text"><strong id="profile-name">Personal workspace</strong><small id="profile-mode">Private workspace</small></span>
+          <i data-lucide="chevrons-up-down"></i>
+        </a>
+      </div>
+    </aside>
+    <button class="scrim" id="scrim" aria-label="Close navigation" hidden></button>
+    <div class="frame">
+      <header class="topbar">
+        <div class="breadcrumbs">
+          <button class="icon-button menu-button" type="button" data-action="menu" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar"><i data-lucide="menu"></i></button>
+          <span class="crumb-home">Workspace</span><i data-lucide="chevron-right" class="crumb-divider"></i><strong id="crumb">Overview</strong>
+        </div>
+        <div class="topbar-actions">
+          <button type="button" class="search-trigger" data-action="search" aria-label="Search workspace"><i data-lucide="search"></i><span>Search workspace</span><kbd id="search-shortcut">Ctrl K</kbd></button>
+          <button type="button" class="icon-button header-settings" data-action="settings" aria-label="Workspace settings"><i data-lucide="settings-2"></i></button>
+        </div>
+      </header>
+      <main id="main" tabindex="-1">
+        <div class="loading-state"><div class="spinner"></div><p>Loading your workspace…</p></div>
+      </main>
+    </div>
+  </div>
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+  <div id="toasts" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>

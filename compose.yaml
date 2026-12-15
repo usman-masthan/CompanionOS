@@ -1,0 +1,55 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: lifeos
+      POSTGRES_USER: lifeos
+      POSTGRES_PASSWORD: ${LIFEOS_DB_PASSWORD:?Set LIFEOS_DB_PASSWORD in .env}
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U lifeos -d lifeos"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+  app:
+    build: .
+    init: true
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      LIFEOS_DATABASE_HOST: postgres
+      LIFEOS_DB_PASSWORD: ${LIFEOS_DB_PASSWORD:?Set LIFEOS_DB_PASSWORD in .env}
+      LIFEOS_OWNER_TOKEN: ${LIFEOS_OWNER_TOKEN:?Set LIFEOS_OWNER_TOKEN in .env}
+      LIFEOS_INTEGRATION_WORKERS: ${LIFEOS_INTEGRATION_WORKERS:-1}
+      LIFEOS_DEMO: ${LIFEOS_DEMO:-0}
+      LIFEOS_SECURE_COOKIE: ${LIFEOS_SECURE_COOKIE:-0}
+      LIFEOS_GOOGLE_CLIENT_ID: ${LIFEOS_GOOGLE_CLIENT_ID:-}
+      LIFEOS_GOOGLE_CLIENT_SECRET: ${LIFEOS_GOOGLE_CLIENT_SECRET:-}
+      LIFEOS_GOOGLE_REDIRECT_URI: ${LIFEOS_GOOGLE_REDIRECT_URI:-}
+      LIFEOS_INTEGRATION_KEY: ${LIFEOS_INTEGRATION_KEY:-}
+      LIFEOS_GOOGLE_POLL_SECONDS: ${LIFEOS_GOOGLE_POLL_SECONDS:-60}
+      LIFEOS_GOOGLE_ACTIVITY_ALERTS: ${LIFEOS_GOOGLE_ACTIVITY_ALERTS:-1}
+      LIFEOS_WHATSAPP_APP_SECRET: ${LIFEOS_WHATSAPP_APP_SECRET:-}
+      LIFEOS_WHATSAPP_VERIFY_TOKEN: ${LIFEOS_WHATSAPP_VERIFY_TOKEN:-}
+      LIFEOS_WHATSAPP_ACCESS_TOKEN: ${LIFEOS_WHATSAPP_ACCESS_TOKEN:-}
+      LIFEOS_WHATSAPP_TOKEN_EXPIRES_AT: ${LIFEOS_WHATSAPP_TOKEN_EXPIRES_AT:-}
+      LIFEOS_WHATSAPP_PHONE_ID: ${LIFEOS_WHATSAPP_PHONE_ID:-}
+      LIFEOS_WHATSAPP_OWNER_NUMBER: ${LIFEOS_WHATSAPP_OWNER_NUMBER:-}
+      LIFEOS_WHATSAPP_API_VERSION: ${LIFEOS_WHATSAPP_API_VERSION:-v23.0}
+      LIFEOS_WHATSAPP_TEMPLATE: ${LIFEOS_WHATSAPP_TEMPLATE:-}
+      LIFEOS_WHATSAPP_LANGUAGE: ${LIFEOS_WHATSAPP_LANGUAGE:-en_US}
+    ports:
+      - "127.0.0.1:${LIFEOS_PORT:-3000}:3000"
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:3000/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+volumes:
+  postgres-data:
