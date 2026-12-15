@@ -32,7 +32,7 @@ case "$address" in
   *) printf '%s\n' 'The isolated service did not bind to loopback.' >&2; exit 1 ;;
 esac
 printf '%s\n' 'PostgreSQL 16, cached image, disposable loopback instance, synthetic schemas and mocked providers.'
-LIFEOS_AUDIT_EPHEMERAL_PG="postgresql+psycopg://audit_runner:audit-dummy-container-password@$address/lifeos_audit_disposable"   PYTHONDONTWRITEBYTECODE=1 LIFEOS_INTEGRATION_WORKERS=0 "$test_python" -m pytest -q -p no:cacheprovider --tb=short   --basetemp "$scratch/pytest" audit/tests/test_contracts_and_recovery.py   -k 'replayed_learning or mail_history_timeout or drive_deduplicates or mock_meta_timeout or concurrent_claim or poison_command or verification_transitions or signed_receipts or early_whatsapp or dashboard_is_compact or operations_monitors'
+LIFEOS_AUDIT_EPHEMERAL_PG="postgresql+psycopg://audit_runner:audit-dummy-container-password@$address/lifeos_audit_disposable"   PYTHONDONTWRITEBYTECODE=1 LIFEOS_INTEGRATION_WORKERS=0 "$test_python" -m pytest -q -p no:cacheprovider --tb=short   --basetemp "$scratch/pytest" audit/tests/test_contracts_and_recovery.py audit/tests/test_coach_phase1.py   -k 'replayed_learning or mail_history_timeout or drive_deduplicates or mock_meta_timeout or concurrent_claim or poison_command or verification_transitions or signed_receipts or early_whatsapp or dashboard_is_compact or operations_monitors or coach'
 
 # Only the isolated synthetic database is backed up and restored.
 docker_local exec "$identifier" pg_dump -U audit_runner -d lifeos_audit_disposable -Fc > "$scratch/dummy-backup.dump"

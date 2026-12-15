@@ -42,6 +42,13 @@ def main():
             if suspicious(path.read_bytes()):
                 findings.add(str(path))
     checked = set()
+    for entry in git("ls-files", "--stage", "-z").split(b"\0"):
+        if entry:
+            meta, name = entry.split(b"\t", 1)
+            _, oid, _ = meta.split()
+            if oid not in checked and suspicious(git("cat-file", "blob", oid.decode())):
+                findings.add(name.decode())
+            checked.add(oid)
     for commit in git("rev-list", "--all").splitlines():
         for entry in git("ls-tree", "-rz", commit.decode()).split(b"\0"):
             if not entry:
@@ -54,7 +61,7 @@ def main():
                     findings.add(name.decode())
     for name in sorted(findings):
         print(name)
-    print(f"Scanned {count} worktree paths and {len(checked)} historical blobs.")
+    print(f"Scanned {count} worktree paths and {len(checked)} index and history blobs.")
     return bool(findings)
 
 

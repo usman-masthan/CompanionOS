@@ -293,3 +293,47 @@ def test_coach_restart_does_not_resend_an_abandoned_coach_claim(lab):
     with sessions() as session:
         assert session.get(db.WhatsAppJob,job_id).status=="dead_letter"
     assert not provider.sent
+
+
+def test_coach_due_nudges_respect_cap_and_pause(lab):
+    from concurrent.futures import ThreadPoolExecutor
+    from app.coach_models import CoachMessage
+    from app.coach_schedule import schedule
+
+    client, services, _, sessions = lab
+    setup_goal(client)
+    no_quiet_hours(sessions)
+    day = at_clock(8).date()
+    client.post("/v1/tasks", headers=REQUEST, json={"title": "Read one synthetic page", "due": day.isoformat()})
+    with ThreadPoolExecutor(max_workers=2) as threads:
+        list(threads.map(lambda _: schedule(services.coach, at_clock(8)), range(2)))
+    schedule(services.coach, at_clock(11))
+    schedule(services.coach, at_clock(14))
+    with sessions() as session:
+        assert session.scalar(select(func.count()).select_from(CoachMessage).where(CoachMessage.kind=="morning")) == 1
+        assert session.scalar(select(func.count()).select_from(CoachMessage).where(CoachMessage.kind=="nudge")) == 1
+    prefs=client.get("/v1/coach/settings").json()
+    prefs.pop("crisis_hold")
+    assert client.put("/v1/coach/settings",headers=REQUEST,json={**prefs,"paused":True}).status_code==200
+    with sessions() as session:
+        assert set(session.scalars(select(db.WhatsAppJob.status).where(db.WhatsAppJob.kind=="coach")))=={"cancelled"}
+
+
+def test_coach_migration_round_trip_preserves_core_data(lab):
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import inspect
+
+    client, _, _, sessions = lab
+    result = client.post("/v1/tasks", headers=REQUEST, json={"title":"Synthetic migration fixture"})
+    assert result.status_code==201
+    task_id=result.json()["id"]
+    config=Config("alembic.ini")
+    command.downgrade(config,"0004")
+    with sessions() as session:
+        assert not inspect(session.connection()).has_table("goals")
+        assert session.get(db.Task,task_id)
+    command.upgrade(config,"head")
+    with sessions() as session:
+        assert inspect(session.connection()).has_table("goals")
+        assert session.get(db.Task,task_id)

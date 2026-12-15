@@ -1,4 +1,4 @@
-# CompanionOS v0.2
+# CompanionOS
 
 CompanionOS is a single-owner workspace. It runs without an AI provider or external account. The architecture uses FastAPI for application logic, SQLAlchemy and Alembic for data access and migrations, and PostgreSQL in Docker Compose. The dashboard uses browser-native HTML, CSS, and JavaScript, with local fonts and icons.
 
@@ -59,6 +59,7 @@ Optional background workers sync up to three read-only Google accounts, queue al
 | Access and runtime | `LIFEOS_OWNER_TOKEN`, `LIFEOS_PORT`, `LIFEOS_SECURE_COOKIE`, `LIFEOS_DEMO`, `LIFEOS_TRUSTED_PREVIEW`, `LIFEOS_SOURCE_ARCHIVE`, `LIFEOS_INTEGRATION_WORKERS` |
 | Database | `LIFEOS_DB_PASSWORD`, `LIFEOS_DATABASE_HOST`, `LIFEOS_DATABASE_URL` |
 | Google | `LIFEOS_GOOGLE_CLIENT_ID`, `LIFEOS_GOOGLE_CLIENT_SECRET`, `LIFEOS_GOOGLE_REDIRECT_URI`, `LIFEOS_INTEGRATION_KEY`, `LIFEOS_GOOGLE_POLL_SECONDS`, `LIFEOS_GOOGLE_ACTIVITY_ALERTS` |
+| Optional coach AI | `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_DAILY_CALL_CAP`, `LLM_INPUT_USD_PER_MILLION`, `LLM_OUTPUT_USD_PER_MILLION` |
 | WhatsApp | `LIFEOS_WHATSAPP_APP_SECRET`, `LIFEOS_WHATSAPP_VERIFY_TOKEN`, `LIFEOS_WHATSAPP_ACCESS_TOKEN`, `LIFEOS_WHATSAPP_TOKEN_EXPIRES_AT`, `LIFEOS_WHATSAPP_PHONE_ID`, `LIFEOS_WHATSAPP_OWNER_NUMBER`, `LIFEOS_WHATSAPP_API_VERSION`, `LIFEOS_WHATSAPP_TEMPLATE`, `LIFEOS_WHATSAPP_LANGUAGE` |
 
 ## API
@@ -101,7 +102,15 @@ python -m pytest -q tests audit/tests
 
 CompanionOS v0.2 includes Google account linking and an official WhatsApp Business Cloud API integration. The live setup instructions are in [Google and WhatsApp setup](docs/integrations.md).
 
-The WhatsApp assistant uses supported commands and summaries drawn from saved records and provider excerpts. Provider-backed AI, n8n workflows, and conflict-aware schedule editing are later milestones.
+## Phase 1 coach
+
+Start in **Coach → Goal**. Answer four short questions, edit the 30-day draft and approve it to activate habits. **Today** has the morning brief, daily check-in, habit streaks, and recent messages. **Suggestions** awaits your approval before editing any tasks or adding a habit. **Settings** controls tone, quiet hours, morning and evening times, data use, and pause. **Activity** shows message and action history and supports export and confirmed deletion.
+
+For WhatsApp coaching, configure the existing signed Meta integration and start a conversation from the allowed test number. Outside the conversation window the existing template and hold rules apply. Send **Help** to see commands, **Suggestions** to list pending actions, and **Approve N** or **Reject N** to decide. **Done 1** is an explicit owner action for task 1 in your most recent morning brief for today.
+
+The default AI provider is offline and deterministic. To opt into the OpenAI adapter, set `LLM_PROVIDER`, `LLM_API_KEY`, and `LLM_MODEL` privately. `LLM_DAILY_CALL_CAP` sets the daily cap. `LLM_INPUT_USD_PER_MILLION` and `LLM_OUTPUT_USD_PER_MILLION` enable estimated cost logging. Real-provider policy, usage, and charges depend on your selected model and account. Keep the provider on mock for local tests. Task titles and mail, files, and calendar events stay outside coach AI requests.
+
+Use the [manual checklist](MANUAL-TEST-CHECKLIST.md), [Phase 1 verification](audit/05-phase1-verification.md), and [design decisions](audit/06-decisions.md).
 
 ## Audit and current status
 

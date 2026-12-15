@@ -1,4 +1,4 @@
-# LifeOS full-system audit
+# CompanionOS full-system audit
 
 ## Remediation results
 

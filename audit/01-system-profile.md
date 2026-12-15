@@ -1,4 +1,4 @@
-# LifeOS system profile
+# CompanionOS system profile
 
 ## 1. What LifeOS is and who it serves
 

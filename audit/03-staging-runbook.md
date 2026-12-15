@@ -1,4 +1,4 @@
-# LifeOS staging verification runbook
+# CompanionOS staging verification runbook
 
 **Status.** Local staging preparation is complete. Provisioning, provider consent, real message delivery and staging sign-off are **NEEDS HUMAN**. Use a dedicated Google test identity, a separate WhatsApp test recipient on a test handset, and synthetic content throughout. Keep the staging hostname, database, credentials and message queue separate from any existing LifeOS instance. This runbook ends at a staging decision.
 

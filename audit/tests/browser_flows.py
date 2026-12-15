@@ -272,6 +272,9 @@ class StaticHandler(SimpleHTTPRequestHandler):
 
 def static_preview(browser):
     root = ROOT.parent / "lifeos-sites-preview" / "dist"
+    if not (root / "index.html").is_file():
+        print("SKIP separate static demo fixture is absent from this checkout.")
+        return
     with ThreadingHTTPServer(("127.0.0.1", 0), partial(StaticHandler, directory=str(root))) as static:
         thread = Thread(target=static.serve_forever, daemon=True)
         thread.start()
