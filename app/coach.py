@@ -4,7 +4,7 @@ import os
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select, update
+from sqlalchemy import case, func, select, update
 
 from .coach_ai import CARE, CRISIS, estimate_cost, redacted, validated
 from .coach_models import Checkin, CoachAction, CoachMessage, CoachSettings, GoalPlan
@@ -50,7 +50,8 @@ def crisis_response(db, settings, day, text):
 
 def current_tasks(db, day):
     return db.scalars(select(Task).where(Task.completed.is_(False), Task.due <= day)
-                      .order_by(Task.due, Task.created_at, Task.id).limit(30)).all()
+                      .order_by(Task.due, case({"high": 0, "medium": 1, "low": 2}, value=Task.priority),
+                                Task.created_at, Task.id).limit(30)).all()
 
 
 def summary_context(db, settings, day, goal, tasks, lighter):

@@ -8,6 +8,7 @@ import httpx
 
 from .coach import Coach
 from .coach_ai import provider_from_env
+from .coach_schedule import schedule
 from .google_service import GoogleConfig, GoogleService
 from .operations import CHECK_INTERVAL, Operations
 from .whatsapp import WhatsAppConfig, WhatsAppService
@@ -95,6 +96,8 @@ async def integration_lifespan(app, sessions):
         if not services.preview:
             jobs.append(asyncio.create_task(services.work(services.check_operations, stop, CHECK_INTERVAL)))
         if os.environ.get("LIFEOS_INTEGRATION_WORKERS", "1") != "0":
+            if services.coach:
+                jobs.append(asyncio.create_task(services.work(lambda: schedule(services.coach), stop, 60)))
             if services.google:
                 jobs.append(asyncio.create_task(services.work(services.sync_accounts, stop, 10)))
             if services.whatsapp:

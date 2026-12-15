@@ -13,6 +13,9 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import aliased
 
+from .coach_ai import CRISIS
+from .coach_commands import command_reply
+from .coach_schedule import queue_delivery_gate
 from .db import Attempt, Audit, Milestone, Programme, Settings, Task, WhatsAppDelivery, WhatsAppJob, WhatsAppVerification, now
 from .google_api import GoogleError, clean_text, whatsapp_mail_text
 from .google_service import digest
@@ -163,8 +166,10 @@ class WhatsAppService:
                         continue
                     if not (now() - AUTHENTICATED_MESSAGE_MAX_AGE <= stamp <= now() + timedelta(seconds=60)):
                         continue
+                    signal = CRISIS.search(body)
                     received.append({
-                        "id": digest(f"whatsapp:{item['id']}"), "kind": "command", "command": body[:1000],
+                        "id": digest(f"whatsapp:{item['id']}"), "kind": "command",
+                        "command": signal.group() if signal else body[:1000],
                         "message": "", "received_at": stamp,
                     })
         if received or receipts:
@@ -174,7 +179,7 @@ class WhatsAppService:
                 if received:
                     insert_missing(db, WhatsAppJob, received)
                     db.execute(update(WhatsAppJob).where(
-                        WhatsAppJob.kind == "alert", WhatsAppJob.status == "waiting",
+                        WhatsAppJob.kind.in_(("alert", "coach")), WhatsAppJob.status == "waiting",
                     ).values(status="pending", next_attempt=now()))
 
     @staticmethod
@@ -267,6 +272,15 @@ class WhatsAppService:
             ).values(status="sending", next_attempt=lease).returning(WhatsAppJob))
             if not item:
                 return None
+            if item.kind == "coach":
+                blocked = queue_delivery_gate(db, item.id, at)
+                if blocked:
+                    item.status = blocked
+                    if blocked == "pending":
+                        item.next_attempt = at + timedelta(minutes=5)
+                    else:
+                        item.message = ""
+                    return None
             open_window = self.window_open(db)
             if item.kind == "command" and (not open_window or item.received_at <= at - WINDOW):
                 item.status = "expired"
@@ -290,6 +304,8 @@ class WhatsAppService:
                 item.message = self.reply(db, item.command)
                 # Commit the action and reply together. Delivery retries reuse the reply.
                 item.command = None
+                if not item.message:
+                    item.status = "cancelled"
             return item.message
 
     def finish(self, job_id, lease, error=None, *, provider_id=None):
@@ -335,10 +351,15 @@ class WhatsAppService:
 
     def reply(self, db, command):
         words = command.strip()
+        coach_reply = command_reply(db, words)
+        if coach_reply is not None:
+            return coach_reply
         normalized = " ".join(words.lower().rstrip("?!").split())
         if normalized in {"help", "commands", "hi", "hello"}:
             return ("CompanionOS commands\nSummary · Tasks · Important mail · Find mail <query> · Calendar · Find files <name>\n"
-                    "Add task <title> · Completed DevOps Day 13 · Completed MLOps Day 8")
+                    "Add task <title> · Completed DevOps Day 13 · Completed MLOps Day 8\n"
+                    "Coach: Energy 3 · Sleep ok · Done 1 · Later · Skip · Win: … · Blocker: … · Pause coach · Resume coach\n"
+                    "Coach tone gentle|direct · Approve N · Reject N")
         if normalized in {"summary", "today", "what's due this week", "what is due this week"}:
             return self.summary(db)
         if normalized in {"tasks", "my tasks", "what are my tasks"}:

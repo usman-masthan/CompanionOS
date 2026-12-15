@@ -50,7 +50,8 @@ class ProviderMock:
             self.sent.append(json.loads(request.content))
             if self.meta_status != 200:
                 return httpx.Response(self.meta_status, json={"error": "simulated"})
-            return httpx.Response(200, json={"messages": [{"id": "dummy-provider-acceptance"}]})
+            provider_id = "dummy-provider-acceptance" if len(self.sent) == 1 else f"dummy-provider-{len(self.sent)}"
+            return httpx.Response(200, json={"messages": [{"id": provider_id}]})
 
         identity = request.headers["Authorization"].removeprefix("Bearer audit-access-")
         if host == "www.googleapis.com" and path == "/oauth2/v3/userinfo":

@@ -1,8 +1,8 @@
 "use strict";
 
 const coachView = (() => {
-  const sections = {goal: "Goal"};
-  let section = "goal";
+  const sections = {today: "Today", goal: "Goal"};
+  let section = "today";
   let data = null;
   let pending = false;
   let failure = "";
@@ -56,6 +56,28 @@ const coachView = (() => {
       <button class="button ghost" type="button" data-coach-history="">Show current goal</button>`) : "");
   }
 
+  function todayPage() {
+    const check = data.checkin || {};
+    const journalField = (field, label) => `<label>${label}<textarea name="${field}" maxlength="300" rows="2">${esc(check[field])}</textarea></label>`;
+    const selectField = (field, label, options) => `<label>${label}<select name="${field}">
+      <option value="">Choose</option>${options.map(value =>
+        `<option value="${value}" ${String(check[field]) === String(value) ? "selected" : ""}>${value}</option>`).join("")}
+      </select></label>`;
+    const morning = data.messages.find(item => item.day === data.day && item.kind === "morning");
+    return card("Morning brief", morning ? `<p class="coach-message">${esc(morning.body)}</p>` :
+      "<p>Your brief appears here after its scheduled time once a goal is active.</p>") +
+      card("Today’s check-in", form("/checkin",
+        selectField("energy", "Energy", [1,2,3,4,5]) + selectField("sleep", "Sleep", ["good","ok","bad"]) +
+        journalField("wins", "Wins") + journalField("blockers", "Blockers"), "Save check-in", "PUT")) +
+      card("Today’s habits", data.habits.length ? `<ul class="coach-list">${data.habits.map(item =>
+        `<li><strong>${esc(item.title)}</strong><p>Best streak ${item.best_streak} · This week ${item.this_week}</p>
+          ${item.today ? "<p>Logged today</p>" : data.goal_active ? control(`/habits/${item.id}/log`, "Log habit") : ""}</li>`).join("")}</ul>`
+        : "<p>Approve a goal plan to see your daily habits.</p>") +
+      card("Recent coach messages", data.messages.length ? `<ul class="coach-list">${data.messages.map(item =>
+        `<li><p>${esc(item.day)} · ${esc(item.delivery.replaceAll("_", " "))}</p>
+          <p class="coach-message">${esc(item.body)}</p></li>`).join("")}</ul>` : "<p>No messages yet.</p>");
+  }
+
   async function load(path = `/${section}`) {
     const id = ++requestId;
     pending = true;
@@ -80,7 +102,7 @@ const coachView = (() => {
     return heading("Coach", "Plan your next steps and review your progress.") +
       `<div class="content-stack"><section class="panel"><div class="filters">${links}</div></section>
       <div role="status">${esc(notice)}</div>${failure ? card("Could not load coach", `<p role="alert">${esc(failure)}</p>
-        <button class="button" type="button" data-coach-tab="${section}">Try again</button>`) : data ? goalPage() :
+        <button class="button" type="button" data-coach-tab="${section}">Try again</button>`) : data ? (section === "goal" ? goalPage() : todayPage()) :
         '<p role="status">Loading coach…</p>'}</div>`;
   }
 
@@ -103,6 +125,10 @@ const coachView = (() => {
     event.preventDefault();
     const body = Object.fromEntries(new FormData(element));
     if (body.question) body.question = Number(body.question);
+    if (path === "/checkin") {
+      body.energy = body.energy ? Number(body.energy) : null;
+      body.sleep ||= null;
+    }
     if (body.themes) {
       for (const key of ["themes", "habits", "task_links"]) {
         body[key] = body[key].split("\n").map(line => line.trim()).filter(Boolean);

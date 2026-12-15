@@ -9,9 +9,11 @@ from sqlalchemy import select
 
 from .coach import event, local_time, lock_settings
 from .coach_ai import PlanOutput
+from .coach_commands import save_checkin
 from .coach_goals import (QUESTIONS, answer_goal, approve_plan, change_goal_status, create_goal, get_goal,
                           get_plan, habit_progress, latest_goal, log_habit)
-from .coach_models import Goal, GoalPlan
+from .coach_models import Checkin, CoachMessage, Goal, GoalPlan
+from .db import WhatsAppDelivery, WhatsAppJob
 from .security import require_owner
 
 router = APIRouter(prefix="/v1/coach", dependencies=[Depends(require_owner)])
@@ -101,3 +103,36 @@ def habit_log(habit_id: int, request: Request):
     with service(request).sessions.begin() as db:
         lock_settings(db)
         return encoded(log_habit(db, local_time(db).date(), habit_id))
+
+
+class CheckinInput(Input):
+    energy: int | None = Field(default=None, ge=1, le=5, strict=True)
+    sleep: Literal["good", "ok", "bad"] | None = None
+    wins: str = Field(default="", max_length=300)
+    blockers: str = Field(default="", max_length=300)
+
+
+@router.get("/today")
+def today(request: Request):
+    with service(request).sessions() as db:
+        day = local_time(db).date()
+        goal = latest_goal(db)
+        messages = db.scalars(select(CoachMessage).order_by(CoachMessage.created_at.desc()).limit(20)).all()
+        recent = []
+        for message in messages:
+            row = encoded(message)
+            job = db.get(WhatsAppJob, message.job_id) if message.job_id else None
+            receipt = db.get(WhatsAppDelivery, job.provider_message_id) if job and job.provider_message_id else None
+            row["delivery"] = receipt.status if receipt else job.status if job else "in_app"
+            row.pop("job_id")
+            recent.append(row)
+        return encoded({"day": day, "checkin": db.get(Checkin, day), "messages": recent,
+                        "habits": habit_progress(db, goal, day),
+                        "goal_active": bool(goal and goal.status == "active")})
+
+
+@router.put("/checkin")
+def checkin(body: CheckinInput, request: Request):
+    with service(request).sessions.begin() as db:
+        settings = lock_settings(db)
+        return encoded(save_checkin(db, settings, local_time(db).date(), body.model_dump(exclude_unset=True)))

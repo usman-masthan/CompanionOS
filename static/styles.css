@@ -310,3 +310,5 @@ dialog::backdrop { background: #080813b9; backdrop-filter: blur(4px); }
 .coach-form .button { justify-self: start; }
 .coach-list { list-style: none; padding: 0; }
 .coach-list > li + li { border-top: 1px solid var(--line); padding-top: .7rem; }
+
+.coach-message { white-space: pre-wrap; overflow-wrap: anywhere; }
