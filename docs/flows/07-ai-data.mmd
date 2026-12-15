@@ -1,0 +1,16 @@
+flowchart LR
+    %% VERIFIED in context, configuration, provider and template code.
+    PREF["Coach preferences and local call cap"] --> G{"Paused or cap reached?"}
+    G -->|"Yes"| F["Local default plan or plain brief"]
+    G -->|"No"| C["Build bounded summary"]
+    T["Up to six due dates, priorities and categories<br/>when task data is enabled"] --> C
+    D["Bounded redacted goal, answers and approved themes<br/>only when goal sharing is enabled"] --> C
+    S["Up to three recent check-ins: energy, sleep,<br/>win and blocker flags, when enabled"] --> C
+    C --> M["Default mock or explicitly configured OpenAI"]
+    M --> J{"Strict plan strategy or brief emphasis<br/>JSON accepted?"}
+    J -->|"Yes"| R["Render application-owned draft or brief"]
+    J -->|"No or failure"| F
+    M --> U[("Coach action log<br/>outcome, token counts, optional estimated cost")]
+    N["Task titles, IDs, notes, email, Drive and Calendar<br/>and full check-in text stay outside this AI path"]
+    R --> B["Owner reads the brief or approves the draft"]
+    F --> B

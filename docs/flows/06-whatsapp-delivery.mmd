@@ -1,0 +1,39 @@
+stateDiagram-v2
+    %% VERIFIED in webhook routes and WhatsApp dispatch/receipt code.
+    state "Signed inbound gate" as Input
+    [*] --> Input
+    Input --> Ignored : Bad sender or unsupported signed event
+    Input --> Rejected : Bad signature or invalid request
+    Input --> Pending : Eligible command, deduplicated by incoming ID
+    [*] --> Pending : Scheduled coach or Google alert
+    Pending --> Sending : Worker obtains two-minute lease
+    Sending --> Waiting : Window closed and no template
+    Waiting --> Pending : Eligible inbound text wakes held alerts
+    Sending --> Pending : Quiet-hour deferral or safe retry
+    Sending --> Cancelled : Coach paused, inactive or repeated crisis reply suppressed
+    Pending --> Cancelled : Pause, end, skip, defer or crisis where applicable
+    Waiting --> Cancelled : Pending coach delivery cancelled
+    Sending --> Expired : Stale inbound command or prior-day coach nudge
+    Sending --> DeadLetter : Terminal error, unsafe retry or expired lease
+    Sending --> Accepted : Graph accepts and returns message ID
+    state "Effective receipt state" as Receipt {
+        [*] --> Sent
+        [*] --> Failed
+        [*] --> Delivered
+        [*] --> Read
+        Sent --> Failed
+        Sent --> Delivered
+        Sent --> Read
+        Failed --> Delivered
+        Failed --> Read
+        Delivered --> Read
+    }
+    Accepted --> Receipt : Higher-ranked signed provider receipt
+    note right of Receipt
+        Receipts can arrive before the submit response.
+        Duplicate and lower-ranked events do not regress status.
+        Stored job remains accepted.
+    end note
+    note right of DeadLetter
+        Operator review. No built-in owner replay action.
+    end note
