@@ -217,6 +217,54 @@ def mobile(browser, url, width):
     print(f"PASS mobile {width}px: nav, keyboard focus/Escape, form sizing and Connections without horizontal overflow.")
 
 
+def coach_flow(browser, url):
+    page = browser.new_page(viewport={"width": 1350, "height": 850})
+    blocked = configure_network(page, url)
+    sign_in(page, url)
+    navigation(page, "coach")
+    page.get_by_role("button", name="Goal", exact=True).click()
+    page.get_by_label("Who do you want to be in 30 days?").fill("Build a reliable sample routine")
+    page.get_by_role("button", name="Start goal").click()
+    questions = (
+        "What routine would make this goal easier to work on?",
+        "What usually gets in the way?",
+        "How much time can you realistically set aside?",
+        "What would tell you the 30 days went well?",
+    )
+    for index, question in enumerate(questions):
+        page.get_by_label(question, exact=True).fill(f"Synthetic response {index + 1}")
+        page.get_by_role("button", name="Save answer").click()
+    expect(page.get_by_role("heading", name="30-day plan")).to_be_visible()
+    page.get_by_role("button", name="Approve 30-day plan").click()
+    expect(page.get_by_role("heading", name="Daily habits", level=2)).to_be_visible()
+    page.get_by_role("button", name="Log habit").first.click()
+    expect(page.get_by_text("Logged today", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Today", exact=True).click()
+    page.get_by_label("Energy").select_option("3")
+    page.get_by_label("Wins").fill("Recorded a synthetic milestone")
+    page.get_by_role("button", name="Save check-in").click()
+    expect(page.get_by_label("Energy")).to_have_value("3")
+    page.get_by_role("button", name="Settings", exact=True).click()
+    page.get_by_label("Tone").select_option("direct")
+    page.get_by_role("button", name="Save coach settings").click()
+    expect(page.get_by_label("Tone")).to_have_value("direct")
+    assert not blocked
+    page.close()
+
+    mobile = browser.new_page(viewport={"width": 390, "height": 755}, is_mobile=True, has_touch=True)
+    blocked = configure_network(mobile, url)
+    sign_in(mobile, url)
+    navigation(mobile, "coach")
+    mobile.get_by_role("button", name="Goal", exact=True).click()
+    expect(mobile.get_by_text("Build a reliable sample routine", exact=True)).to_be_visible()
+    mobile.get_by_role("button", name="Suggestions", exact=True).click()
+    expect(mobile.get_by_role("heading", name="Draft a suggestion")).to_be_visible()
+    assert mobile.evaluate("document.documentElement.scrollWidth === innerWidth")
+    assert not blocked
+    mobile.close()
+    print("PASS coach desktop and mobile: goal interview, draft approval, habit log, check-in, preferences and responsive navigation.")
+
+
 class StaticHandler(SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -267,5 +315,6 @@ if __name__ == "__main__":
             mobile(chrome, origin, 390)
             mobile(chrome, origin, 320)
             pagination(chrome, origin)
+            coach_flow(chrome, origin)
             static_preview(chrome)
             chrome.close()

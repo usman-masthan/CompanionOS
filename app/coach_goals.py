@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from .coach import cancel_coach_queue, crisis_response, current_tasks, event
-from .coach_ai import DEFAULT_PLAN, PlanOutput
+from .coach_ai import PlanStrategy, plan_for
 from .coach_models import Goal, GoalPlan, Habit, HabitLog
 from .db import now
 from .seed import insert_missing
@@ -65,8 +65,8 @@ def answer_goal(db, coach, settings, day, goal_id, question_number, answer):
     item.answers = [*item.answers, answer]
     if question_number < len(QUESTIONS):
         return {"goal": item, "question": QUESTIONS[question_number]}
-    generated = coach.generate(db, settings, day, "plan", PlanOutput, item, current_tasks(db, day))
-    draft = GoalPlan(goal_id=item.id, period="initial", content=generated.model_dump() if generated else DEFAULT_PLAN)
+    generated = coach.generate(db, settings, day, "plan", PlanStrategy, item, current_tasks(db, day))
+    draft = GoalPlan(goal_id=item.id, period="initial", content=plan_for(generated))
     db.add(draft)
     db.flush()
     event(db, day, "plan_drafted", plan_id=draft.id)

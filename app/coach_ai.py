@@ -22,12 +22,17 @@ class PlanOutput(StrictOutput):
     task_links: list[ShortText] = Field(min_length=1, max_length=5)
 
 
+class PlanStrategy(StrictOutput):
+    approach: Literal["consistent", "lighter", "focus"]
+
+
 class BriefOutput(StrictOutput):
     emphasis: Literal["focus", "steady", "small_step"]
 
 
 class Provider(Protocol):
     name: str
+
     def generate(self, purpose: str, summary: dict, schema: type[StrictOutput]) -> tuple[str, int, int]: ...
 
 
@@ -64,9 +69,13 @@ class MockProvider:
     name = "mock"
 
     def generate(self, purpose, summary, schema):
-        result = DEFAULT_PLAN if purpose == "plan" else {
-            "emphasis": "small_step" if summary.get("lighter") else "focus",
-        }
+        if schema is PlanStrategy:
+            low = any(row.get("energy") in (1, 2) or row.get("sleep") == "bad" for row in summary.get("checkins", []))
+            result = {"approach": "lighter" if low else "consistent"}
+        else:
+            result = DEFAULT_PLAN if schema is PlanOutput else {
+                "emphasis": "small_step" if summary.get("lighter") else "focus",
+            }
         return json.dumps(result), 0, 0
 
 
@@ -133,3 +142,12 @@ def validated(raw, schema):
     except ValidationError:
         return None
     return result if not isinstance(result, PlanOutput) or safe_plan(result) else None
+
+
+def plan_for(strategy):
+    plan = DEFAULT_PLAN
+    if strategy and strategy.approach == "lighter":
+        plan = {**plan, "habits": ["Pick one small task", "Work for five minutes", "Notice one useful step"]}
+    elif strategy and strategy.approach == "focus":
+        plan = {**plan, "habits": ["Choose a focus block", "Finish one priority", "Note what to do next"]}
+    return plan

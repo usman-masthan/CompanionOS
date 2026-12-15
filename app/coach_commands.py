@@ -4,18 +4,19 @@ import re
 from datetime import timedelta
 
 from fastapi import HTTPException
+from sqlalchemy import select
 
 from .coach import cancel_coach_queue, crisis_response, event, local_time, lock_settings
-from .coach_ai import CRISIS
-from .coach_models import CoachMessage
+from .coach_ai import CARE, CRISIS, redacted
+from .coach_models import CoachMessage, Suggestion
 from .coach_schedule import checkin_for
-from .coach_suggestions import decision, task_for
+from .coach_suggestions import decision, expire, label, task_for
 from .db import Audit, now
 
 CHECKIN = re.compile(r"(energy|sleep)\s+(\S+)", re.I)
 REFLECTION = re.compile(r"(win|blocker):\s*(.*)", re.I | re.S)
 NUMBERED = re.compile(r"(done|approve|reject)\s+([0-9]{1,9})", re.I)
-SIMPLE = {"later", "skip", "pause coach", "resume coach", "coach tone gentle", "coach tone direct"}
+SIMPLE = {"suggestions", "later", "skip", "pause coach", "resume coach", "coach tone gentle", "coach tone direct"}
 
 
 def save_checkin(db, prefs, day, fields):
@@ -36,6 +37,23 @@ def pause(db, prefs, day, enabled):
     else:
         prefs.crisis_hold = False
     event(db, day, "coach_paused" if enabled else "coach_resumed")
+
+
+def record_reply(db, job):
+    if not job.message:
+        return
+    text = job.command.strip()
+    words = " ".join(text.lower().split())
+    if job.message == CARE:
+        care = db.scalar(select(CoachMessage).where(CoachMessage.kind == "care")
+                         .order_by(CoachMessage.created_at.desc()).limit(1))
+        if care:
+            care.job_id = job.id
+    elif words in SIMPLE or CHECKIN.fullmatch(words) or REFLECTION.fullmatch(text) or NUMBERED.fullmatch(words):
+        day = local_time(db).date()
+        key = f"reply:{job.id}"
+        db.add(CoachMessage(key=key, day=day, kind="owner_reply", body=job.message, job_id=job.id))
+        event(db, day, "message_created", message_key=key, kind_name="owner_reply")
 
 
 def command_reply(db, text):
@@ -79,6 +97,12 @@ def command_reply(db, text):
                 db.add(Audit(action="task.completed", record_id=task.id))
                 event(db, day, "owner_completed_task", task_id=task.id)
             return f"Task {identifier} marked complete."
+        if words == "suggestions":
+            expire(db)
+            rows = db.scalars(select(Suggestion).where(Suggestion.status == "pending")
+                              .order_by(Suggestion.id).limit(4)).all()
+            return "\n".join([f"{row.id}. {redacted(label(row), 120)}. {redacted(row.reason, 80)}"
+                              for row in rows] + ["Reply Approve N or Reject N."]) if rows else "No pending coach suggestions."
         if words in {"later","skip"}:
             row = checkin_for(db, day)
             if words == "skip":

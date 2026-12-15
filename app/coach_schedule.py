@@ -8,6 +8,7 @@ from .coach import current_tasks, event, local_time, lock_settings
 from .coach_ai import BriefOutput, redacted
 from .coach_goals import active_goal, habit_progress
 from .coach_models import Checkin, CoachMessage, CoachSettings, Suggestion
+from .coach_review import active_review, review, review_message
 from .coach_suggestions import MoveDue, expire, label, propose
 from .db import WhatsAppJob, now
 from .google_service import digest
@@ -69,15 +70,18 @@ def morning_brief(db, coach, prefs, goal, day, key):
     heading = "Good morning. One small step is enough today." if lighter else (
         "Morning brief. Start with the first task." if prefs.tone == "direct" else
         "Good morning. Choose a manageable start.")
-    parts = [heading, f"Goal: {redacted(goal.title, 100)}"]
+    parts = [heading, f"Goal: {redacted(goal.title, 80)}"]
     for index, task in enumerate(top, 1):
         reason = "Closing this loop makes room for your goal" if task.due < day else "This makes time for your goal today"
-        parts.append(f"{index}. {redacted(task.title, 80)} — {reason}.")
+        parts.append(f"{index}. {redacted(task.title, 65)} — {reason}.")
     if not top:
         parts.append("No due tasks in this brief. You can start with a habit.")
     habits = habit_progress(db, goal, day)[:2 if lighter else 5]
     if habits:
-        parts.append("Today's habits: " + ", ".join(redacted(item["title"], 34) for item in habits))
+        parts.append("Today's habits: " + ", ".join(redacted(item["title"], 24) for item in habits))
+    next_week = active_review(db, goal, day)
+    if next_week:
+        parts.append("This week's focus: " + redacted(next_week[0], 55))
     parts.append("Reply Energy 1–5 and Sleep good, ok, or bad.")
     publish(db, coach, key, day, "morning", "\n".join(parts), top)
 
@@ -144,3 +148,7 @@ def schedule(coach, at=None):
                 make_nudge(db, coach, prefs, goal, day, at, morning, minute, prefix)
         if minute >= evening and db.get(CoachMessage, evening_key) is None:
             evening_brief(db, coach, prefs, day, evening_key)
+        weekly_key = f"{prefix}:weekly"
+        if local.weekday() == 6 and minute >= evening and db.get(CoachMessage, weekly_key) is None:
+            draft = review(db, goal, day, at, prefs.use_tasks)
+            publish(db, coach, weekly_key, day, "weekly", review_message(draft))

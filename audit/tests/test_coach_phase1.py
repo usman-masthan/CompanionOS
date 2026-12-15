@@ -168,3 +168,128 @@ def test_coach_quiet_hours_cap_and_prompt_injection_fallback(lab, monkeypatch):
         assert "one small step" in text.lower()
         assert session.scalar(select(func.count()).select_from(CoachAction).where(CoachAction.kind=="ai_call")) == 2
     assert not provider.sent
+
+
+def test_coach_all_allowlisted_actions_require_approval_and_can_be_undone(lab):
+    from app.coach_models import Suggestion
+
+    client, _, _, sessions = lab
+    setup_goal(client)
+    day = at_clock(8).date()
+    task = client.post("/v1/tasks", headers=REQUEST, json={"title":"Read notes","due":day.isoformat()}).json()
+    path = "/v1/coach/suggestions"
+    actions = [
+        ({"kind":"move_due","task_id":task["id"],"due":(day+timedelta(days=2)).isoformat()}, "due"),
+        ({"kind":"priority","task_id":task["id"],"priority":"high"}, "priority"),
+        ({"kind":"split","task_id":task["id"],"steps":["Find the section","Summarize one paragraph"]}, "split"),
+        ({"kind":"add_habit","title":"Review a short note"}, "habit"),
+    ]
+    def counts():
+        with sessions() as session:
+            return (session.scalar(select(func.count()).select_from(db.Task)),
+                    session.scalar(select(func.count()).select_from(Habit)))
+    initial = counts()
+    for action, field in actions:
+        row = client.post(path, headers=REQUEST, json={"action":action,"reason":"Make the next step manageable."})
+        assert row.status_code == 201 and row.json()["status"]=="pending", row.text
+        assert counts()==initial
+        item = f"{path}/{row.json()['id']}"
+        for _ in range(2):
+            assert client.post(item+"/approve", headers=REQUEST).json()["status"]=="approved"
+        if field in {"due","priority"}:
+            assert client.get(f"/v1/tasks/{task['id']}").json()[field]==action[field]
+        elif field=="split":
+            assert counts()[0]==initial[0]+2
+        else:
+            assert counts()[1]==initial[1]+1
+        for _ in range(2):
+            assert client.post(item+"/undo", headers=REQUEST).json()["undone_at"]
+        assert counts()==initial
+        if field in {"due","priority"}:
+            assert client.get(f"/v1/tasks/{task['id']}").json()[field]==task[field]
+    assert client.post(path, headers=REQUEST, json={"action":{"kind":"calendar_write"},"reason":"test"}).status_code==422
+    with sessions.begin() as session:
+        malicious=Suggestion(kind="delete_everything",payload={"kind":"delete_everything"},reason="Synthetic invalid action")
+        session.add(malicious)
+        session.flush()
+        identifier=malicious.id
+    assert client.post(f"{path}/{identifier}/approve",headers=REQUEST).status_code==409
+    pending=client.post(path,headers=REQUEST,json={"action":actions[0][0],"reason":"Expiry case"}).json()
+    with sessions.begin() as session:
+        session.get(Suggestion,pending["id"]).created_at=db.now()-timedelta(hours=49)
+    assert client.post(f"{path}/{pending['id']}/approve",headers=REQUEST).json()["status"]=="expired"
+    rejected=client.post(path,headers=REQUEST,json={"action":actions[0][0],"reason":"Reject case"}).json()
+    assert client.post(f"{path}/{rejected['id']}/reject",headers=REQUEST).json()["status"]=="rejected"
+    assert client.get(f"/v1/tasks/{task['id']}").json()["due"]==day.isoformat()
+
+
+def test_coach_weekly_review_preferences_and_delete_all(lab):
+    from app.coach_models import CoachMessage, GoalPlan
+    from app.coach_schedule import schedule
+
+    client, services, _, sessions = lab
+    setup_goal(client)
+    prefs=client.get("/v1/coach/settings").json()
+    assert not prefs["use_goal"] and not prefs["use_checkins"]
+    prefs.pop("crisis_hold")
+    assert client.put("/v1/coach/settings",headers=REQUEST,json={**prefs,"morning":"24:00"}).status_code==422
+    fitted={**prefs,"tone":"direct","use_checkins":True,"quiet_end":"21:00","nudge_cap":0}
+    assert client.put("/v1/coach/settings",headers=REQUEST,json=fitted).json()["tone"]=="direct"
+    sunday=at_clock(20)+timedelta(days=(6-at_clock(20).weekday())%7)
+    schedule(services.coach,sunday)
+    schedule(services.coach,sunday)
+    data=client.get("/v1/coach/goal").json()
+    week=next(plan for plan in data["plans"] if plan["period"].startswith("week:"))
+    assert week["status"]=="draft" and "next_week" in week["content"]
+    assert client.put(f"/v1/coach/review/{week['id']}",headers=REQUEST,
+                      json={"next_week":["Use a ten-minute focus block"]}).status_code==200
+    assert client.post(f"/v1/coach/plan/{week['id']}/approve",headers=REQUEST).json()["status"]=="approved"
+    schedule(services.coach,sunday.replace(hour=8)+timedelta(days=1))
+    with sessions() as session:
+        assert session.get(GoalPlan,week["id"]).content["next_week"]==["Use a ten-minute focus block"]
+        key=f"{(sunday+timedelta(days=1)).date()}:morning"
+        assert "ten-minute focus block" in session.get(CoachMessage,key).body
+    assert client.get("/v1/coach/activity").json()["events"]
+    export=client.get("/v1/coach/export")
+    assert export.headers["content-disposition"].endswith('companionos-coach-export.json"')
+    assert export.json()["goal_plans"] and "google_accounts" not in export.json()
+    assert client.request("DELETE","/v1/coach/activity",headers=REQUEST,json={"confirmation":"no"}).status_code==422
+    assert client.request("DELETE","/v1/coach/activity",headers=REQUEST,
+                          json={"confirmation":"DELETE COACH DATA"}).status_code==204
+    restored=client.get("/v1/coach/export").json()
+    assert not restored["goals"] and not restored["coach_messages"] and not restored["coach_action_log"]
+    with sessions() as session:
+        assert not session.scalar(select(func.count()).select_from(db.WhatsAppJob).where(db.WhatsAppJob.kind=="coach"))
+
+
+def test_coach_whatsapp_quiet_hours_cover_both_dst_folds():
+    from datetime import datetime
+    from types import SimpleNamespace
+    from zoneinfo import ZoneInfo
+    from app.coach_schedule import in_quiet_hours
+
+    zone=ZoneInfo("America/New_York")
+    wrapped=SimpleNamespace(quiet_start="22:00",quiet_end="07:00")
+    for fold in (0,1):
+        moment=datetime(2027,11,7,1,30,tzinfo=zone,fold=fold)
+        assert in_quiet_hours(moment,wrapped)
+    assert not in_quiet_hours(moment.replace(hour=12),wrapped)
+
+
+def test_coach_restart_does_not_resend_an_abandoned_coach_claim(lab):
+    from app.coach_schedule import schedule
+
+    client, services, provider, sessions = lab
+    setup_goal(client)
+    no_quiet_hours(sessions)
+    schedule(services.coach,at_clock(8))
+    with sessions.begin() as session:
+        job=session.scalar(select(db.WhatsAppJob).where(db.WhatsAppJob.kind=="coach"))
+        job.status="sending"
+        job.next_attempt=db.now()-timedelta(seconds=1)
+        job_id=job.id
+    for _ in range(2):
+        services.deliver_whatsapp()
+    with sessions() as session:
+        assert session.get(db.WhatsAppJob,job_id).status=="dead_letter"
+    assert not provider.sent

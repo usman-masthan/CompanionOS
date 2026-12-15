@@ -2,18 +2,21 @@
 
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 
 from .coach import event, local_time, lock_settings
 from .coach_ai import PlanOutput
-from .coach_commands import save_checkin
+from .coach_commands import pause, save_checkin
 from .coach_goals import (QUESTIONS, answer_goal, approve_plan, change_goal_status, create_goal, get_goal,
                           get_plan, habit_progress, latest_goal, log_habit)
-from .coach_models import Checkin, CoachMessage, Goal, GoalPlan
-from .db import WhatsAppDelivery, WhatsAppJob
+from .coach_models import (Checkin, CoachAction, CoachMessage, CoachSettings, Goal, GoalPlan, Habit, HabitLog, Suggestion)
+from .coach_review import ReviewEdit
+from .coach_suggestions import AllowedAction, Reason, decision, label, propose
+from .db import Task, WhatsAppDelivery, WhatsAppJob, now
 from .security import require_owner
 
 router = APIRouter(prefix="/v1/coach", dependencies=[Depends(require_owner)])
@@ -136,3 +139,139 @@ def checkin(body: CheckinInput, request: Request):
     with service(request).sessions.begin() as db:
         settings = lock_settings(db)
         return encoded(save_checkin(db, settings, local_time(db).date(), body.model_dump(exclude_unset=True)))
+
+
+@router.put("/review/{plan_id}")
+def edit_review(plan_id: int, body: ReviewEdit, request: Request):
+    with service(request).sessions.begin() as db:
+        lock_settings(db)
+        item = get_plan(db, plan_id)
+        if not item.period.startswith("week:") or item.status != "draft" or get_goal(db, item.goal_id).status == "ended":
+            raise HTTPException(409, "Only a current weekly draft can be edited.")
+        item.content = {**item.content, "next_week": body.next_week}
+        event(db, local_time(db).date(), "review_edited", plan_id=item.id)
+        return encoded(item)
+
+
+class ProposeInput(Input):
+    action: AllowedAction
+    reason: Reason
+
+
+def suggestion_view(row, at):
+    result = encoded(row)
+    result["label"] = label(row)
+    if row.status == "pending" and (at-row.created_at).total_seconds() >= 48*3600:
+        result["status"] = "expired"
+    result.pop("undo_data", None)
+    return result
+
+
+@router.get("/suggestions")
+def suggestions(request: Request):
+    with service(request).sessions() as db:
+        rows = db.scalars(select(Suggestion).order_by(Suggestion.id.desc()).limit(100))
+        today = local_time(db).date()
+        tasks = db.scalars(select(Task).where(Task.completed.is_(False)).order_by(Task.due.asc().nulls_last()
+                          ).limit(100))
+        return encoded({"suggestions": [suggestion_view(row, now()) for row in rows],
+                        "tasks": [{"id": task.id, "title": task.title} for task in tasks], "day": today})
+
+
+@router.post("/suggestions", status_code=201)
+def new_suggestion(body: ProposeInput, request: Request):
+    with service(request).sessions.begin() as db:
+        lock_settings(db)
+        day = local_time(db).date()
+        return suggestion_view(propose(db, day, body.action, body.reason), now())
+
+
+@router.post("/suggestions/{suggestion_id}/{choice}")
+def decide_suggestion(suggestion_id: int, choice: Literal["approve", "reject", "undo"], request: Request):
+    with service(request).sessions.begin() as db:
+        lock_settings(db)
+        return suggestion_view(decision(db, local_time(db).date(), suggestion_id, choice), now())
+
+
+Clock = Annotated[str, Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")]
+
+
+class Preferences(Input):
+    tone: Literal["gentle", "direct"] = "gentle"
+    quiet_start: Clock = "21:00"
+    quiet_end: Clock = "07:00"
+    morning: Clock = "08:00"
+    evening: Clock = "19:00"
+    nudge_cap: int = Field(default=1, ge=0, le=4, strict=True)
+    paused: bool = Field(default=False, strict=True)
+    use_tasks: bool = Field(default=True, strict=True)
+    use_goal: bool = Field(default=False, strict=True)
+    use_checkins: bool = Field(default=False, strict=True)
+
+
+def preference_view(row):
+    if row:
+        return {**{key: getattr(row, key) for key in Preferences.model_fields}, "crisis_hold": row.crisis_hold}
+    return {**Preferences().model_dump(), "crisis_hold": False}
+
+
+@router.get("/settings")
+def coach_preferences(request: Request):
+    with service(request).sessions() as db:
+        return preference_view(db.get(CoachSettings, 1))
+
+
+@router.put("/settings")
+def save_preferences(body: Preferences, request: Request):
+    if body.morning >= body.evening:
+        raise HTTPException(422, "Morning must be earlier than evening in your workspace time zone.")
+    with service(request).sessions.begin() as db:
+        row = lock_settings(db)
+        day = local_time(db).date()
+        if row.paused != body.paused:
+            pause(db, row, day, body.paused)
+        for key, value in body.model_dump(exclude={"paused"}).items():
+            setattr(row, key, value)
+        event(db, day, "settings_changed")
+        return preference_view(row)
+
+
+@router.get("/activity")
+def coach_activity(request: Request, offset: int = Query(0, ge=0)):
+    with service(request).sessions() as db:
+        actions = db.scalars(select(CoachAction).order_by(CoachAction.id.desc()).offset(offset).limit(51)).all()
+        return encoded({"events": actions[:50], "next_offset": offset+50 if len(actions)>50 else None})
+
+
+@router.get("/export")
+def coach_export(request: Request):
+    with service(request).sessions() as db:
+        data = {model.__tablename__: db.scalars(select(model)).all() for model in
+                (Goal, GoalPlan, Habit, HabitLog, Checkin, CoachMessage, Suggestion, CoachAction)}
+        data["coach_settings"] = preference_view(db.get(CoachSettings, 1))
+        return JSONResponse(encoded(data), headers={
+            "Content-Disposition": 'attachment; filename="companionos-coach-export.json"',
+        })
+
+
+class DeleteCoachData(Input):
+    confirmation: Literal["DELETE COACH DATA"]
+
+
+@router.delete("/activity", status_code=204)
+def erase_coach_activity(body: DeleteCoachData, request: Request):
+    with service(request).sessions.begin() as db:
+        lock_settings(db)
+        job_ids = select(CoachMessage.job_id).where(CoachMessage.job_id.is_not(None))
+        provider_ids = select(WhatsAppJob.provider_message_id).where(
+            WhatsAppJob.id.in_(job_ids), WhatsAppJob.provider_message_id.is_not(None),
+        )
+        db.execute(delete(WhatsAppDelivery).where(WhatsAppDelivery.provider_id.in_(provider_ids)))
+        db.execute(delete(WhatsAppJob).where(WhatsAppJob.id.in_(job_ids), WhatsAppJob.kind == "coach"))
+        # Keep the inbound deduplication ID so a delayed provider replay cannot reapply a command.
+        db.execute(update(WhatsAppJob).where(WhatsAppJob.id.in_(job_ids)).values(
+            status="cancelled", message="", command=None,
+        ))
+        # Explicit dependency order also works when SQLite foreign-key cascades are disabled.
+        for model in (HabitLog, Habit, GoalPlan, Goal, Checkin, CoachMessage, Suggestion, CoachAction, CoachSettings):
+            db.execute(delete(model))

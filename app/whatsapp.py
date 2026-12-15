@@ -14,7 +14,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import aliased
 
 from .coach_ai import CRISIS
-from .coach_commands import command_reply
+from .coach_commands import command_reply, record_reply
 from .coach_schedule import queue_delivery_gate
 from .db import Attempt, Audit, Milestone, Programme, Settings, Task, WhatsAppDelivery, WhatsAppJob, WhatsAppVerification, now
 from .google_api import GoogleError, clean_text, whatsapp_mail_text
@@ -302,6 +302,7 @@ class WhatsAppService:
                 return None
             if item.command:
                 item.message = self.reply(db, item.command)
+                record_reply(db, item)
                 # Commit the action and reply together. Delivery retries reuse the reply.
                 item.command = None
                 if not item.message:
@@ -359,7 +360,7 @@ class WhatsAppService:
             return ("CompanionOS commands\nSummary · Tasks · Important mail · Find mail <query> · Calendar · Find files <name>\n"
                     "Add task <title> · Completed DevOps Day 13 · Completed MLOps Day 8\n"
                     "Coach: Energy 3 · Sleep ok · Done 1 · Later · Skip · Win: … · Blocker: … · Pause coach · Resume coach\n"
-                    "Coach tone gentle|direct · Approve N · Reject N")
+                    "Coach tone gentle|direct · Suggestions · Approve N · Reject N")
         if normalized in {"summary", "today", "what's due this week", "what is due this week"}:
             return self.summary(db)
         if normalized in {"tasks", "my tasks", "what are my tasks"}:

@@ -375,6 +375,7 @@ function route(scroll = true) {
   const hash = location.hash.slice(1);
   if (hash === "main") return;
   const page = Object.hasOwn(pages, hash) ? hash : "overview";
+  if (page === "coach" && state.page !== "coach" && state.data) coachView.reload();
   if (state.page !== page) state.lists = {};
   state.page = page;
   setMenu(false);
