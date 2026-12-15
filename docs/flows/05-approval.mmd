@@ -1,0 +1,15 @@
+stateDiagram-v2
+    %% VERIFIED in suggestion service, coach routes and allowlist tests.
+    [*] --> Pending : Dashboard draft or evening proposal
+    Pending --> Approved : Owner approves and action validates
+    Pending --> Pending : Stale task or invalid action raises conflict
+    Pending --> Rejected : Owner rejects
+    Pending --> Expired : At least 48 hours old
+    Approved --> Approved : Repeated decision returns stored status
+    Approved --> Undone : Dashboard undo succeeds
+    Approved --> Approved : Undo blocked because target changed
+    Undone --> Undone : Repeat undo returns current record
+    note right of Undone
+        Visible as undone.
+        Status stays approved and undone_at is set.
+    end note

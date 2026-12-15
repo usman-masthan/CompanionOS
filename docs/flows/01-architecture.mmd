@@ -1,0 +1,25 @@
+flowchart LR
+    %% VERIFIED in the Phase 1 source. External traffic was mocked.
+    O["Owner"]
+    B["Browser dashboard<br/>Workspace · Connections · Coach"]
+    H["Owner's WhatsApp handset"]
+    P["Meta Business Cloud API"]
+    A["FastAPI<br/>Owner session and JSON routes"]
+    C["Coach scheduler and fixed command router"]
+    D[("SQL database<br/>Workspace · Coach · OAuth · Outbox")]
+    X["Google OAuth and<br/>read-only Gmail, Drive, Calendar"]
+    M["Deterministic mock by default<br/>Optional OpenAI adapter"]
+    W["Delivery worker"]
+    O --> B
+    O --> H
+    B <-->|"session and requests"| A
+    A <--> D
+    A <-->|"consent, browse and refresh"| X
+    X -->|"polled changes"| A
+    A --> C
+    C <-->|"bounded summary and structured choice"| M
+    C -->|"coach state and proposals"| D
+    P -->|"signed commands and receipts"| A
+    D -->|"queued jobs"| W
+    W -->|"reply or template"| P
+    H <--> P

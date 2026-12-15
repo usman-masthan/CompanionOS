@@ -1,0 +1,19 @@
+stateDiagram-v2
+    %% VERIFIED in goal routes, goal domain and coach acceptance/browser tests.
+    [*] --> DraftGoal : Start goal
+    DraftGoal --> DraftGoal : Save next ordered answer
+    DraftGoal --> DraftPlan : Fourth answer creates plan row
+    DraftPlan --> DraftPlan : Save draft edits
+    DraftPlan --> Active : Explicit approval creates habits
+    Active --> Active : Log a habit once per local day
+    Active --> Paused : Pause goal
+    Paused --> Active : Resume goal
+    DraftGoal --> Ended : End goal
+    DraftPlan --> Ended : End goal
+    Active --> Ended : End goal
+    Paused --> Ended : End goal
+    Ended --> [*] : History remains available
+    note right of DraftPlan
+        The goal remains draft.
+        Only plan approval activates it.
+    end note

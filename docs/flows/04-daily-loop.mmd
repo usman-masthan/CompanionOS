@@ -1,0 +1,29 @@
+sequenceDiagram
+    %% VERIFIED in scheduler, command router and offline daily-flow tests.
+    participant S as Scheduler
+    participant D as Coach state and outbox
+    participant P as Mock or configured AI
+    participant W as WhatsApp worker
+    actor O as Owner
+    S->>D: Evaluate local date, active goal, pause and quiet hours
+    alt Eligible morning window with no brief for the date
+        S->>P: Ask for bounded brief emphasis if under cap
+        P-->>S: Valid choice or local template fallback
+        S->>D: Save one morning brief and optional outbox job
+        W->>D: Check coach delivery gate and conversation eligibility
+        W-->>O: Deliver when text or template is eligible
+    end
+    O->>W: Energy, Sleep or Done N
+    W->>D: Commit check-in or explicit task completion with reply
+    W-->>O: Confirmation
+    alt Eligible task nudge
+        S->>D: Check last nudge, local cap, energy, skip and defer
+        S->>D: Save next dated nudge
+        W-->>O: Deliver eligible nudge
+        O->>W: Later or Skip
+        W->>D: Record defer or skip and cancel queued nudges
+    end
+    S->>D: Save evening check-in and optional pending due-date suggestion
+    W-->>O: Prompt for wins or blockers and show approval number
+    O->>W: Win, Blocker, Approve N or Reject N
+    W->>D: Record note or validate explicit decision

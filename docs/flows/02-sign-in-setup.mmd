@@ -1,0 +1,24 @@
+flowchart TD
+    %% VERIFIED in code and the mock browser/provider tests.
+    Start["Open the CompanionOS origin"] --> Gate{"Owner session valid?"}
+    Gate -->|"No"| Sign["Sign in with configured owner access token"]
+    Sign -->|"Incorrect"| Sign
+    Sign -->|"Accepted"| Cookie["Server sets signed session cookie"]
+    Cookie --> Home["Open requested workspace view"]
+    Gate -->|"Yes"| Home
+    Home --> Choose{"Choose setup area"}
+    Choose --> Google["Connections · Connect Google"]
+    Google --> Config{"Google configured and origin matches?"}
+    Config -->|"No"| Fix["Correct server settings or use registered origin"]
+    Fix --> Google
+    Config -->|"Yes"| Consent["Authorize on Google with PKCE"]
+    Consent --> Callback{"Owner session, state and scopes valid?"}
+    Callback -->|"No"| Retry["Connection error at Connections"]
+    Retry --> Google
+    Callback -->|"Yes"| Saved["Store encrypted account credentials; import important mail"]
+    Choose --> WA["Connections · Verify phone number"]
+    WA --> Meta{"Meta confirms configured phone ID?"}
+    Meta -->|"Yes"| Verified["Connected until verification expires"]
+    Meta -->|"No"| Check["Failed or setup required; check operator configuration"]
+    Choose --> Prefs["Settings · Workspace time zone<br/>Coach Settings · tone, schedule and quiet hours"]
+    Prefs --> Store["Validate and save owner preferences"]
